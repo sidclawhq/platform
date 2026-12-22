@@ -182,20 +182,20 @@ export async function authRoutes(app: FastifyInstance) {
 
     const claims = tokens.claims();
     if (!claims) {
-      return reply.redirect('/login?error=no_claims');
+      return reply.redirect(`${dashboardUrl}/login?error=no_claims`);
     }
 
     const email = claims.email as string | undefined;
     const name = (claims.name as string | undefined) ?? email ?? 'Unknown';
 
     if (!email) {
-      return reply.redirect('/login?error=no_email');
+      return reply.redirect(`${dashboardUrl}/login?error=no_email`);
     }
 
     // Use the default tenant (single-tenant for now)
     const tenant = await prisma.tenant.findFirst();
     if (!tenant) {
-      return reply.redirect('/login?error=no_tenant');
+      return reply.redirect(`${dashboardUrl}/login?error=no_tenant`);
     }
 
     // Find or create user
@@ -226,7 +226,7 @@ export async function authRoutes(app: FastifyInstance) {
     const csrfToken = randomUUID();
 
     setSessionCookies(reply, sessionId, csrfToken);
-    return reply.redirect(pending.redirectUri);
+    return reply.redirect(`${dashboardUrl}${pending.redirectUri}`);
   });
 
   // ── POST /auth/signup ────────────────────────────────────────────────────
@@ -397,7 +397,7 @@ export async function authRoutes(app: FastifyInstance) {
         const sessionId = await sessionManager.create(existingUser.id, existingUser.tenant_id);
         const csrfToken = randomUUID();
         setSessionCookies(reply, sessionId, csrfToken);
-        return reply.redirect(pending.redirectUri);
+        return reply.redirect(`${dashboardUrl}${pending.redirectUri}`);
       }
 
       const result = await provisionNewUser(prisma, {
@@ -500,7 +500,7 @@ export async function authRoutes(app: FastifyInstance) {
         const sessionId = await sessionManager.create(existingUser.id, existingUser.tenant_id);
         const csrfToken = randomUUID();
         setSessionCookies(reply, sessionId, csrfToken);
-        return reply.redirect(pending.redirectUri);
+        return reply.redirect(`${dashboardUrl}${pending.redirectUri}`);
       }
 
       const result = await provisionNewUser(prisma, {

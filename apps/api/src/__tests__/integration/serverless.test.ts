@@ -98,4 +98,25 @@ describe('OAuth state', () => {
     expect(fetchMock).toHaveBeenCalled();
     fetchMock.mockRestore();
   });
+
+  it('returns a signed-in user to the dashboard, not to the API', async () => {
+    vi.stubEnv('GITHUB_CLIENT_ID', 'id');
+    vi.stubEnv('GITHUB_CLIENT_SECRET', 'secret');
+    const email = `${randomUUID()}@example.com`;
+    const user = await prisma.user.create({
+      data: { tenant_id: tenantId, email, name: 'U', role: 'admin', auth_provider: 'github', auth_provider_id: '1' },
+    });
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) =>
+      Response.json(String(url).includes('access_token') ? { access_token: 't' } : { id: 1, name: 'U', login: 'u', email }));
+    const login = await app.inject({ url: '/api/v1/auth/login/github?redirect_uri=%2Fdashboard%2Fagents' });
+    const state = new URL(login.headers.location as string).searchParams.get('state');
+    const cookie = String(login.headers['set-cookie']).split(';')[0]!;
+    const done = await app.inject({ url: `/api/v1/auth/callback/github?code=c&state=${state}`, headers: { cookie } });
+    fetchMock.mockRestore();
+    await prisma.session.deleteMany({ where: { user_id: user.id } });
+    await prisma.user.delete({ where: { id: user.id } });
+
+    expect(done.headers.location).toBe('http://localhost:3000/dashboard/agents');
+    expect(String(done.headers['set-cookie'])).toContain('session=');
+  });
 });
