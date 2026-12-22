@@ -5,5 +5,10 @@
   "buildCommand": "cd ../.. && npx turbo run build --filter=@sidclaw/dashboard",
   "regions": [
     "fra1"
-  ]
+  ],
+  "build": {
+    "env": {
+      "NEXT_PUBLIC_API_URL": "https://api.sidclaw.com"
+    }
+  }
 }

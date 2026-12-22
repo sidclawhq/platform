@@ -5,5 +5,8 @@
   "buildCommand": "cd ../.. && npx turbo run build --filter=@sidclaw/demo-devops",
   "regions": [
     "fra1"
-  ]
+  ],
+  "env": {
+    "SIDCLAW_API_URL": "https://sidclaw-api.vercel.app"
+  }
 }

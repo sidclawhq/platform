@@ -57,6 +57,14 @@ await writeFile(path.join(func, '.vc-config.json'), JSON.stringify({
   supportsResponseStreaming: true,
   regions: ['fra1'], // next to the database
   maxDuration: 60,
+  // Public addresses only. Secrets belong in the Vercel project's settings.
+  environment: {
+    PUBLIC_API_URL: 'https://api.sidclaw.com',
+    DASHBOARD_URL: 'https://app.sidclaw.com',
+    ALLOWED_ORIGINS: 'https://app.sidclaw.com',
+    GITHUB_REDIRECT_URI: 'https://api.sidclaw.com/api/v1/auth/callback/github',
+    GOOGLE_REDIRECT_URI: 'https://api.sidclaw.com/api/v1/auth/callback/google',
+  },
 }, null, 2));
 await writeFile(path.join(out, 'config.json'), JSON.stringify({
   version: 3,
