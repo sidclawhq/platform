@@ -4,6 +4,8 @@ import { build } from 'esbuild';
 import { nodeFileTrace } from '@vercel/nft';
 import { cp, mkdir, rm, writeFile, lstat, readlink, symlink } from 'node:fs/promises';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 
 const root = path.resolve('../..');
 const out = path.resolve('.vercel/output');
@@ -49,6 +51,20 @@ for (const rel of files) {
 await cp('src/generated/prisma', path.join(func, 'apps/api/src/generated/prisma'), { recursive: true });
 await cp(path.join(root, 'node_modules/@fastify/swagger-ui/static'), path.join(func, 'node_modules/@fastify/swagger-ui/static'), { recursive: true });
 
+// Vercel's Node runtime can't require() an ES module, and these CommonJS packages
+// do. Inlining their dependencies removes the problem.
+for (const file of ['node_modules/@fastify/static/index.js']) {
+  await build({
+    entryPoints: [path.join(root, file)],
+    outfile: path.join(func, file),
+    allowOverwrite: true,
+    bundle: true,
+    platform: 'node',
+    target: 'node22',
+    format: 'cjs',
+  });
+}
+
 await writeFile(path.join(func, '.vc-config.json'), JSON.stringify({
   runtime: 'nodejs22.x',
   handler: path.relative(root, entry),
@@ -71,4 +87,32 @@ await writeFile(path.join(out, 'config.json'), JSON.stringify({
   routes: [{ src: '/.*', dest: '/index' }],
   crons: [{ path: '/internal/cron', schedule: '0 3 * * *' }],
 }, null, 2));
-console.log(`Function built with ${files.size} files.`);
+// Start the function once under the same restriction, so that a broken build
+// fails here and is never published.
+const smokeTest = `
+  import http from 'node:http';
+  const { default: handler } = await import(process.env.ENTRY);
+  const server = http.createServer((req, res) => handler(req, res).catch((e) => { console.error(e); process.exit(1); }));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  for (const url of ['/health/live', '/docs/static/swagger-ui.css']) {
+    const res = await fetch('http://127.0.0.1:' + server.address().port + url);
+    if (res.status !== 200) { console.error(url, res.status, await res.text()); process.exit(1); }
+  }
+  process.exit(0);
+`;
+execFileSync(process.execPath, ['--no-experimental-require-module', '--input-type=module', '-e', smokeTest], {
+  cwd: func,
+  stdio: ['ignore', 'ignore', 'inherit'],
+  timeout: 60_000,
+  env: {
+    PATH: process.env.PATH,
+    ENTRY: pathToFileURL(path.join(func, path.relative(root, entry))).href,
+    NODE_ENV: 'production',
+    VERCEL: '1',
+    DATABASE_URL: 'postgresql://smoke:test@127.0.0.1:1/none',
+    SESSION_SECRET: 'x'.repeat(32),
+    PUBLIC_API_URL: 'https://example.com',
+  },
+});
+
+console.log(`Function built and started with ${files.size} files.`);
