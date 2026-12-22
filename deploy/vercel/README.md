@@ -31,6 +31,8 @@ Neon's direct (not pooled) connection string:
 
 ## Demos
 
-Set `SIDCLAW_API_URL` to the API's `vercel.app` address, not api.sidclaw.com.
-Cloudflare's bot check can block one server calling another. The demos' key,
+The demos call the API at api.sidclaw.com. In Cloudflare, that record must be
+"DNS only" (grey cloud). With the proxy on, Cloudflare's bot check can block one
+server calling another, which is how demo.sidclaw.com broke in December 2026.
+The demos' key,
 `DEMO_ADMIN_API_KEY`, stays on the server.

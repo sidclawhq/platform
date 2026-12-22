@@ -7,6 +7,6 @@
     "fra1"
   ],
   "env": {
-    "SIDCLAW_API_URL": "https://sidclaw-api.vercel.app"
+    "SIDCLAW_API_URL": "https://api.sidclaw.com"
   }
 }
