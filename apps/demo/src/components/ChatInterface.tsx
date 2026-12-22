@@ -19,7 +19,6 @@ function messageText(message: UIMessage): string {
 interface ChatInterfaceProps {
   sessionId: string;
   agentId: string;
-  apiKey: string;
   notifications?: ApprovalNotification[];
 }
 
@@ -30,12 +29,12 @@ const OP_LABELS: Record<string, string> = {
   lookup: 'Lookup completed',
 };
 
-export function ChatInterface({ sessionId, agentId, apiKey, notifications = [] }: ChatInterfaceProps) {
+export function ChatInterface({ sessionId, agentId, notifications = [] }: ChatInterfaceProps) {
   // v5+ useChat no longer manages input state or accepts api/body directly —
   // extra request fields travel via the transport, input state is ours.
   const transport = useMemo(
-    () => new DefaultChatTransport({ api: '/api/chat', body: { sessionId, agentId, apiKey } }),
-    [sessionId, agentId, apiKey],
+    () => new DefaultChatTransport({ api: '/api/chat', body: { sessionId, agentId } }),
+    [sessionId, agentId],
   );
   const { messages, sendMessage, status } = useChat({ transport });
   const [input, setInput] = useState('');

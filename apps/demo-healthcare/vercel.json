@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "installCommand": "cd ../.. && npm ci --ignore-scripts",
+  "buildCommand": "cd ../.. && npx turbo run build --filter=@sidclaw/demo-healthcare",
+  "regions": [
+    "fra1"
+  ]
+}

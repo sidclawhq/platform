@@ -7,7 +7,6 @@ export async function POST() {
     return NextResponse.json({
       sessionId: session.sessionId,
       agentId: session.agentId,
-      apiKey: session.apiKey,
     });
   } catch (error) {
     console.error('Demo setup failed:', error);

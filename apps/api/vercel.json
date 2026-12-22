@@ -1,0 +1,6 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "cd ../.. && npm ci --ignore-scripts",
+  "buildCommand": "npx prisma generate && node scripts/build-vercel.mjs"
+}

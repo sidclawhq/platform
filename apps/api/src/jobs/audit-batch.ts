@@ -1,17 +1,32 @@
 import { prisma } from '../db/client.js';
 import { WebhookService } from '../services/webhook-service.js';
 
-let lastBatchAt: Date = new Date();
+// The cursor is stored so that restarts, and hosts without a long-lived process,
+// neither skip events nor send them twice.
+const CURSOR = 'audit_batch_cursor';
+
+async function saveCursor(at: Date): Promise<void> {
+  await prisma.backgroundJob.upsert({
+    where: { type: CURSOR },
+    create: { type: CURSOR, status: 'idle', last_run_at: at },
+    update: { last_run_at: at },
+  });
+}
 
 export async function auditBatch(): Promise<void> {
   const webhookService = new WebhookService(prisma);
-  const cutoff = lastBatchAt;
   const now = new Date();
+  const saved = await prisma.backgroundJob.findUnique({ where: { type: CURSOR } });
+  if (!saved?.last_run_at) {
+    await saveCursor(now); // first run: start here instead of sending all history
+    return;
+  }
+  const cutoff = saved.last_run_at;
 
   // Find all audit events created since last batch
   const events = await prisma.auditEvent.findMany({
     where: {
-      timestamp: { gt: cutoff },
+      timestamp: { gt: cutoff, lte: now },
       deleted_at: null,
     },
     orderBy: { timestamp: 'asc' },
@@ -33,7 +48,7 @@ export async function auditBatch(): Promise<void> {
   });
 
   if (events.length === 0) {
-    lastBatchAt = now;
+    await saveCursor(now);
     return;
   }
 
@@ -60,13 +75,14 @@ export async function auditBatch(): Promise<void> {
       integrity_hash: e.integrity_hash,
     }));
 
-    webhookService.dispatch(tenantId, 'audit.batch', {
+    await webhookService.dispatch(tenantId, 'audit.batch', {
       events: payload,
       batch_start: cutoff.toISOString(),
       batch_end: now.toISOString(),
       count: payload.length,
-    }).catch(() => {});
+    });
   }
 
-  lastBatchAt = now;
+  // A full page may have left events behind; continue from the last one sent.
+  await saveCursor(events.length === 10000 ? events[events.length - 1]!.timestamp : now);
 }

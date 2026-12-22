@@ -2,11 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 
 const SIDCLAW_API_URL = process.env.SIDCLAW_API_URL ?? 'http://localhost:4000';
 
+// Stays on the server. The browser never needs it.
+const apiKey = process.env.DEMO_ADMIN_API_KEY!;
+
 export async function GET(request: NextRequest) {
-  const apiKey = request.nextUrl.searchParams.get('apiKey');
   const agentId = request.nextUrl.searchParams.get('agentId');
 
-  if (!apiKey || !agentId) {
+  if (!agentId) {
     return NextResponse.json({ error: 'Missing params' }, { status: 400 });
   }
 

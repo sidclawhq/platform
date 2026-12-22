@@ -1,3 +1,4 @@
+import { runInBackground } from '../lib/background.js';
 import type { PrismaClient } from '../generated/prisma/index.js';
 import { logger } from '../logger.js';
 import type { EmailService } from './email-service.js';
@@ -13,25 +14,33 @@ export function resetRateLimitState(): void {
   lastEmailSent.clear();
 }
 
+interface ApprovalNotification {
+  id: string;
+  agent_name: string;
+  operation: string;
+  target_integration: string;
+  data_classification: string;
+  risk_classification: string | null;
+  flag_reason: string;
+  owner_name?: string | null;
+  expires_at?: string | null;
+}
+
 export class NotificationService {
   constructor(
     private readonly prisma: PrismaClient,
     private readonly emailService: EmailService
   ) {}
 
-  async notifyApprovalRequested(tenantId: string, approval: {
-    id: string;
-    agent_name: string;
-    operation: string;
-    target_integration: string;
-    data_classification: string;
-    risk_classification: string | null;
-    flag_reason: string;
-    owner_name?: string | null;
-    expires_at?: string | null;
-  }): Promise<void> {
+  notifyApprovalRequested(tenantId: string, approval: ApprovalNotification): Promise<void> {
+    const work = this.notify(tenantId, approval);
+    runInBackground(work); // callers don't wait for this
+    return work;
+  }
+
+  private async notify(tenantId: string, approval: ApprovalNotification): Promise<void> {
     // Dispatch to chat integrations (fire-and-forget, independent of email)
-    this.dispatchChatIntegrations(tenantId, approval).catch(() => {});
+    runInBackground(this.dispatchChatIntegrations(tenantId, approval));
 
     try {
       // Rate limit check (email only)
@@ -137,17 +146,7 @@ export class NotificationService {
     }
   }
 
-  private async dispatchChatIntegrations(tenantId: string, approval: {
-    id: string;
-    agent_name: string;
-    operation: string;
-    target_integration: string;
-    data_classification: string;
-    risk_classification: string | null;
-    flag_reason: string;
-    owner_name?: string | null;
-    expires_at?: string | null;
-  }): Promise<void> {
+  private async dispatchChatIntegrations(tenantId: string, approval: ApprovalNotification): Promise<void> {
     const tenant = await this.prisma.tenant.findUnique({
       where: { id: tenantId },
       select: { settings: true },
@@ -161,11 +160,13 @@ export class NotificationService {
     const dashboardUrl = `${process.env['DASHBOARD_URL'] ?? 'https://app.sidclaw.com'}/dashboard/approvals`;
     const notificationPayload = { ...approval, dashboard_url: dashboardUrl };
 
+    const sends: Promise<unknown>[] = [];
+
     // Slack
     const slack = integrations.slack as Record<string, unknown> | undefined;
     if (slack?.enabled) {
       const slackService = new SlackService();
-      slackService.sendApprovalNotification(
+      sends.push(slackService.sendApprovalNotification(
         {
           bot_token: slack.bot_token as string | undefined,
           webhook_url: slack.webhook_url as string | undefined,
@@ -173,32 +174,34 @@ export class NotificationService {
           signing_secret: slack.signing_secret as string | undefined,
         },
         notificationPayload,
-      ).catch(err => logger.error({ err }, 'Slack notification error'));
+      ).catch(err => logger.error({ err }, 'Slack notification error')));
     }
 
     // Telegram
     const telegram = integrations.telegram as Record<string, unknown> | undefined;
     if (telegram?.enabled && telegram.bot_token && telegram.chat_id) {
       const telegramService = new TelegramService();
-      telegramService.sendApprovalNotification(
+      sends.push(telegramService.sendApprovalNotification(
         telegram.bot_token as string,
         telegram.chat_id as string,
         notificationPayload,
-      ).catch(err => logger.error({ err }, 'Telegram notification error'));
+      ).catch(err => logger.error({ err }, 'Telegram notification error')));
     }
 
     // Microsoft Teams
     const teams = integrations.teams as Record<string, unknown> | undefined;
     if (teams?.enabled && teams.webhook_url) {
       const teamsService = new TeamsService();
-      teamsService.sendApprovalNotification(
+      sends.push(teamsService.sendApprovalNotification(
         {
           webhook_url: teams.webhook_url as string | undefined,
           bot_id: teams.bot_id as string | undefined,
           bot_secret: teams.bot_secret as string | undefined,
         },
         notificationPayload,
-      ).catch(err => logger.error({ err }, 'Teams notification error'));
+      ).catch(err => logger.error({ err }, 'Teams notification error')));
     }
+
+    await Promise.all(sends);
   }
 }

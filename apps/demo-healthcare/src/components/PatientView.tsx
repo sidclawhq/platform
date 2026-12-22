@@ -15,7 +15,6 @@ import { PATIENT } from '@/lib/demo-tools';
 
 interface PatientViewProps {
   agentId: string;
-  apiKey: string;
 }
 
 interface ActionState {
@@ -95,7 +94,7 @@ const COMPLETION_MESSAGES: Record<string, string> = {
   'send-careplan': '\u2713 Care plan approved and sent to patient via portal.',
 };
 
-export function PatientView({ agentId, apiKey }: PatientViewProps) {
+export function PatientView({ agentId }: PatientViewProps) {
   const [actionStates, setActionStates] = useState<Record<string, ActionState>>({});
   const [activity, setActivity] = useState<ActivityEntry[]>(INITIAL_ACTIVITY);
   const [autoRunDone, setAutoRunDone] = useState(false);
@@ -112,7 +111,7 @@ export function PatientView({ agentId, apiKey }: PatientViewProps) {
 
     const checkTraces = async () => {
       try {
-        const res = await fetch(`/api/governance?agentId=${agentId}&apiKey=${apiKey}`);
+        const res = await fetch(`/api/governance?agentId=${agentId}`);
         if (!res.ok) return;
         const data = await res.json();
         const traces: Array<{ id: string; final_outcome: string }> = data.traces ?? [];
@@ -138,11 +137,11 @@ export function PatientView({ agentId, apiKey }: PatientViewProps) {
 
     const interval = setInterval(checkTraces, 2000);
     return () => clearInterval(interval);
-  }, [pendingTraces, agentId, apiKey, addActivity]);
+  }, [pendingTraces, agentId, addActivity]);
 
   // Auto-run chart review evaluations on page load
   useEffect(() => {
-    if (!agentId || !apiKey || autoRunDone) return;
+    if (!agentId || autoRunDone) return;
     setAutoRunDone(true);
 
     const runChartReview = async () => {
@@ -151,7 +150,6 @@ export function PatientView({ agentId, apiKey }: PatientViewProps) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          apiKey,
           agentId,
           action: {
             operation: 'view_chart',
@@ -168,7 +166,6 @@ export function PatientView({ agentId, apiKey }: PatientViewProps) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          apiKey,
           agentId,
           action: {
             operation: 'search_literature',
@@ -182,7 +179,7 @@ export function PatientView({ agentId, apiKey }: PatientViewProps) {
     };
 
     runChartReview();
-  }, [agentId, apiKey, autoRunDone]);
+  }, [agentId, autoRunDone]);
 
   const handleAction = async (actionId: string) => {
     const config = ACTION_CONFIGS[actionId];
@@ -194,7 +191,7 @@ export function PatientView({ agentId, apiKey }: PatientViewProps) {
       const res = await fetch('/api/agent-action', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ apiKey, agentId, action: config }),
+        body: JSON.stringify({ agentId, action: config }),
       });
 
       const data = await res.json();

@@ -3,10 +3,13 @@ import { AgentIdentityClient } from '@sidclaw/sdk';
 
 const SIDCLAW_API_URL = process.env.SIDCLAW_API_URL ?? 'http://localhost:4000';
 
-export async function POST(request: NextRequest) {
-  const { apiKey, agentId, action } = await request.json();
+// Stays on the server. The browser never needs it.
+const apiKey = process.env.DEMO_ADMIN_API_KEY!;
 
-  if (!apiKey || !agentId || !action) {
+export async function POST(request: NextRequest) {
+  const { agentId, action } = await request.json();
+
+  if (!agentId || !action) {
     return NextResponse.json({ error: 'Missing params' }, { status: 400 });
   }
 

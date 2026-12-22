@@ -1,3 +1,4 @@
+import { runInBackground } from '../../lib/background.js';
 import { FastifyInstance } from 'fastify';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { ApprovalService } from '../../services/approval-service.js';
@@ -138,14 +139,14 @@ export async function teamsRoutes(app: FastifyInstance) {
         },
       );
 
-      teamsService.updateMessage(
+      runInBackground(teamsService.updateMessage(
         serviceUrl,
         conversationId,
         activityId,
         botId,
         botSecret,
         decisionCard,
-      ).catch(err => console.error('[Teams] Failed to update message:', err));
+      ).catch(err => console.error('[Teams] Failed to update message:', err)));
     }
 
     return reply.status(200).send({ ok: true });

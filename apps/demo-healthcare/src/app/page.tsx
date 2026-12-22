@@ -9,7 +9,6 @@ import { DemoFooter } from '@/components/DemoFooter';
 
 export default function DemoPage() {
   const [agentId, setAgentId] = useState<string | null>(null);
-  const [apiKey, setApiKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -24,13 +23,12 @@ export default function DemoPage() {
           return;
         }
         const data = await res.json();
-        if (!data.agentId || !data.apiKey) {
-          setError('Setup returned incomplete credentials');
+        if (!data.agentId) {
+          setError('Setup returned no demo agent');
           setLoading(false);
           return;
         }
         setAgentId(data.agentId);
-        setApiKey(data.apiKey);
       } catch (e) {
         setError(`Setup failed: ${e instanceof Error ? e.message : String(e)}`);
       } finally {
@@ -67,8 +65,8 @@ export default function DemoPage() {
     <div className="flex h-screen flex-col bg-[#0A0A0B]">
       <DemoHeader />
       <DemoLayout>
-        <PatientView agentId={agentId!} apiKey={apiKey!} />
-        <GovernancePanel agentId={agentId!} apiKey={apiKey!} />
+        <PatientView agentId={agentId!} />
+        <GovernancePanel agentId={agentId!} />
       </DemoLayout>
       <DemoFooter />
     </div>

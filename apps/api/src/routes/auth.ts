@@ -10,6 +10,8 @@ import { GitHubProvider } from '../auth/providers/github.js';
 import { GoogleProvider } from '../auth/providers/google.js';
 import { provisionNewUser } from '../auth/provision.js';
 import { EmailService } from '../services/email-service.js';
+import { sealedCookie, readSealedCookie, clearedCookie } from '../lib/sealed-cookie.js';
+import { runInBackground } from '../lib/background.js';
 import { rateLimiter } from '../middleware/rate-limit.js';
 
 const sessionManager = new SessionManager(prisma);
@@ -31,21 +33,31 @@ function sanitizeRedirectUri(uri: string | undefined): string {
   return fallback;
 }
 
-// In-memory store for OIDC state (code_verifier, redirect_uri).
-// In production, use a short-lived server session or encrypted cookie.
-const pendingAuths = new Map<string, { codeVerifier: string; redirectUri: string; expiresAt: number }>();
-const pendingApiKeys = new Map<string, { key: string; expiresAt: number }>();
+// State between the login redirect and the provider's callback. It lives in an
+// encrypted cookie, which also ties the callback to the browser that began it.
+const OAUTH_COOKIE = 'oauth_state';
+const ONBOARDING_COOKIE = 'onboarding_key';
+const PENDING_TTL_SECONDS = 300;
 
-// Clean expired entries every 5 minutes
-setInterval(() => {
-  const now = Date.now();
-  for (const [key, value] of pendingAuths.entries()) {
-    if (value.expiresAt < now) pendingAuths.delete(key);
-  }
-  for (const [key, value] of pendingApiKeys.entries()) {
-    if (value.expiresAt < Date.now()) pendingApiKeys.delete(key);
-  }
-}, 300000).unref();
+interface PendingAuth {
+  state: string;
+  codeVerifier: string;
+  redirectUri: string;
+}
+
+function rememberAuth(reply: FastifyReply, pending: PendingAuth) {
+  reply.header('set-cookie', sealedCookie(OAUTH_COOKIE, { ...pending }, PENDING_TTL_SECONDS));
+}
+
+function takePendingAuth(request: FastifyRequest, reply: FastifyReply, state: string): PendingAuth | null {
+  const pending = readSealedCookie<PendingAuth>(OAUTH_COOKIE, request.headers.cookie);
+  reply.header('set-cookie', clearedCookie(OAUTH_COOKIE));
+  return pending?.state === state ? pending : null;
+}
+
+function rememberOnboardingKey(reply: FastifyReply, sessionId: string, key: string) {
+  reply.header('set-cookie', sealedCookie(ONBOARDING_COOKIE, { sessionId, key }, PENDING_TTL_SECONDS));
+}
 
 function setSessionCookies(reply: FastifyReply, sessionId: string, csrfToken: string) {
   const isProduction = process.env['NODE_ENV'] === 'production';
@@ -120,11 +132,7 @@ export async function authRoutes(app: FastifyInstance) {
     const { state, codeVerifier, codeChallenge } = await generateAuthParams();
 
     // Store state for callback validation (5 minutes TTL)
-    pendingAuths.set(state, {
-      codeVerifier,
-      redirectUri,
-      expiresAt: Date.now() + 300000,
-    });
+    rememberAuth(reply, { state, codeVerifier, redirectUri });
 
     const oidcRedirectUri = process.env['OIDC_REDIRECT_URI']!;
 
@@ -155,12 +163,10 @@ export async function authRoutes(app: FastifyInstance) {
       return reply.redirect(`${dashboardUrl}/login?error=invalid_callback`);
     }
 
-    const pending = pendingAuths.get(query.state);
-    if (!pending || pending.expiresAt < Date.now()) {
-      pendingAuths.delete(query.state!);
+    const pending = takePendingAuth(request, reply, query.state);
+    if (!pending) {
       return reply.redirect(`${dashboardUrl}/login?error=invalid_state`);
     }
-    pendingAuths.delete(query.state);
 
     const { getOIDCConfig } = await import('../auth/oidc.js');
     const oidcClient = await import('openid-client');
@@ -338,11 +344,7 @@ export async function authRoutes(app: FastifyInstance) {
     const state = randomUUID();
     const github = new GitHubProvider(githubClientId, githubClientSecret, githubRedirectUri);
 
-    pendingAuths.set(state, {
-      codeVerifier: redirectUri,
-      redirectUri,
-      expiresAt: Date.now() + 300000,
-    });
+    rememberAuth(reply, { state, codeVerifier: redirectUri, redirectUri });
 
     return reply.redirect(github.getAuthorizationUrl(state));
   });
@@ -362,12 +364,10 @@ export async function authRoutes(app: FastifyInstance) {
       return reply.redirect(`${dashboardUrl}/login?error=invalid_callback`);
     }
 
-    const pending = pendingAuths.get(query.state);
-    if (!pending || pending.expiresAt < Date.now()) {
-      pendingAuths.delete(query.state);
+    const pending = takePendingAuth(request, reply, query.state);
+    if (!pending) {
       return reply.redirect(`${dashboardUrl}/login?error=invalid_state`);
     }
-    pendingAuths.delete(query.state);
 
     const githubClientId = process.env['GITHUB_CLIENT_ID']!;
     const githubClientSecret = process.env['GITHUB_CLIENT_SECRET']!;
@@ -412,7 +412,7 @@ export async function authRoutes(app: FastifyInstance) {
       const csrfToken = randomUUID();
       setSessionCookies(reply, sessionId, csrfToken);
 
-      pendingApiKeys.set(sessionId, { key: result.apiKey, expiresAt: Date.now() + 300000 });
+      rememberOnboardingKey(reply, sessionId, result.apiKey);
 
       return reply.redirect(`${dashboardUrl}/dashboard?onboarding=true`);
     } catch (err) {
@@ -440,11 +440,7 @@ export async function authRoutes(app: FastifyInstance) {
     const state = randomUUID();
     const codeVerifier = randomPKCECodeVerifier();
 
-    pendingAuths.set(state, {
-      codeVerifier,
-      redirectUri,
-      expiresAt: Date.now() + 300000,
-    });
+    rememberAuth(reply, { state, codeVerifier, redirectUri });
 
     const authUrl = await google.getAuthorizationUrl(state, codeVerifier);
     return reply.redirect(authUrl);
@@ -465,12 +461,10 @@ export async function authRoutes(app: FastifyInstance) {
       return reply.redirect(`${dashboardUrl}/login?error=invalid_callback`);
     }
 
-    const pending = pendingAuths.get(query.state);
-    if (!pending || pending.expiresAt < Date.now()) {
-      pendingAuths.delete(query.state);
+    const pending = takePendingAuth(request, reply, query.state);
+    if (!pending) {
       return reply.redirect(`${dashboardUrl}/login?error=invalid_state`);
     }
-    pendingAuths.delete(query.state);
 
     const googleClientId = process.env['GOOGLE_CLIENT_ID']!;
     const googleClientSecret = process.env['GOOGLE_CLIENT_SECRET']!;
@@ -521,7 +515,7 @@ export async function authRoutes(app: FastifyInstance) {
       const csrfToken = randomUUID();
       setSessionCookies(reply, sessionId, csrfToken);
 
-      pendingApiKeys.set(sessionId, { key: result.apiKey, expiresAt: Date.now() + 300000 });
+      rememberOnboardingKey(reply, sessionId, result.apiKey);
 
       return reply.redirect(`${dashboardUrl}/dashboard?onboarding=true`);
     } catch (err) {
@@ -538,14 +532,9 @@ export async function authRoutes(app: FastifyInstance) {
       throw new UnauthorizedError('No session');
     }
 
-    const entry = pendingApiKeys.get(sessionId);
-    if (!entry || entry.expiresAt < Date.now()) {
-      pendingApiKeys.delete(sessionId ?? '');
-      return reply.send({ data: { api_key: null } });
-    }
-
-    pendingApiKeys.delete(sessionId);
-    return reply.send({ data: { api_key: entry.key } });
+    const entry = readSealedCookie<{ sessionId: string; key: string }>(ONBOARDING_COOKIE, request.headers.cookie);
+    if (entry) reply.header('set-cookie', clearedCookie(ONBOARDING_COOKIE));
+    return reply.send({ data: { api_key: entry?.sessionId === sessionId ? entry.key : null } });
   });
 
   // ── Development/test login fallback ─────────────────────────────────────
@@ -677,7 +666,7 @@ export async function authRoutes(app: FastifyInstance) {
 
     const resetUrl = `${dashboardUrl}/reset-password?token=${rawToken}`;
     // Fire-and-forget: email failures must not change the response shape.
-    new EmailService()
+    runInBackground(new EmailService()
       .send({
         to: [user.email],
         subject: 'Reset your SidClaw password',
@@ -686,7 +675,7 @@ export async function authRoutes(app: FastifyInstance) {
       })
       .catch((error) => {
         request.log.error({ err: error }, 'Password reset email failed');
-      });
+      }));
 
     return reply.send(genericResponse);
   });

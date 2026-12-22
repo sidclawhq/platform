@@ -12,7 +12,6 @@ import type { ActivityEntry } from './ActivityLog';
 
 interface OpsDashboardProps {
   agentId: string;
-  apiKey: string;
 }
 
 interface ActionState {
@@ -79,7 +78,7 @@ function nowTime() {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
 }
 
-export function OpsDashboard({ agentId, apiKey }: OpsDashboardProps) {
+export function OpsDashboard({ agentId }: OpsDashboardProps) {
   const [selectedService, setSelectedService] = useState('user-service');
   const [actionStates, setActionStates] = useState<Record<string, ActionState>>({});
   const [activity, setActivity] = useState<ActivityEntry[]>(INITIAL_ACTIVITY);
@@ -91,7 +90,7 @@ export function OpsDashboard({ agentId, apiKey }: OpsDashboardProps) {
 
   // Auto-run health checks on page load
   useEffect(() => {
-    if (!agentId || !apiKey || healthChecksRun) return;
+    if (!agentId || healthChecksRun) return;
     setHealthChecksRun(true);
 
     const runHealthChecks = async () => {
@@ -100,7 +99,6 @@ export function OpsDashboard({ agentId, apiKey }: OpsDashboardProps) {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            apiKey,
             agentId,
             action: {
               operation: 'check_health',
@@ -115,7 +113,7 @@ export function OpsDashboard({ agentId, apiKey }: OpsDashboardProps) {
     };
 
     runHealthChecks();
-  }, [agentId, apiKey, healthChecksRun]);
+  }, [agentId, healthChecksRun]);
 
   // Poll for approval resolution — when an awaiting action gets approved/denied, update button state
   useEffect(() => {
@@ -126,7 +124,7 @@ export function OpsDashboard({ agentId, apiKey }: OpsDashboardProps) {
 
     const checkApprovals = async () => {
       try {
-        const res = await fetch(`/api/governance?agentId=${agentId}&apiKey=${apiKey}`);
+        const res = await fetch(`/api/governance?agentId=${agentId}`);
         if (!res.ok) return;
         const data = await res.json();
         const pendingIds = new Set(
@@ -153,7 +151,7 @@ export function OpsDashboard({ agentId, apiKey }: OpsDashboardProps) {
 
     const interval = setInterval(checkApprovals, 2000);
     return () => clearInterval(interval);
-  }, [actionStates, agentId, apiKey, addActivity]);
+  }, [actionStates, agentId, addActivity]);
 
   const handleAction = async (actionId: string) => {
     const config = ACTION_CONFIGS[actionId];
@@ -165,7 +163,7 @@ export function OpsDashboard({ agentId, apiKey }: OpsDashboardProps) {
       const res = await fetch('/api/agent-action', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ apiKey, agentId, action: config }),
+        body: JSON.stringify({ agentId, action: config }),
       });
 
       const data = await res.json();

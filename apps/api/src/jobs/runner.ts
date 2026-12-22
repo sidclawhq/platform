@@ -1,7 +1,7 @@
 import { prisma } from '../db/client.js';
 import { logger } from '../logger.js';
 
-interface JobDefinition {
+export interface JobDefinition {
   type: string;
   intervalMs: number;
   handler: () => Promise<void>;

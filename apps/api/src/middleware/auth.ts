@@ -1,3 +1,4 @@
+import { runInBackground } from '../lib/background.js';
 import fp from 'fastify-plugin';
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { createHash } from 'node:crypto';
@@ -97,10 +98,10 @@ async function authPluginImpl(app: FastifyInstance) {
       // Debounced last_used_at update (once per minute per key)
       const oneMinuteAgo = new Date(Date.now() - 60000);
       if (!apiKey.last_used_at || apiKey.last_used_at < oneMinuteAgo) {
-        prisma.apiKey.update({
+        runInBackground(prisma.apiKey.update({
           where: { id: apiKey.id },
           data: { last_used_at: new Date() },
-        }).catch(() => {}); // Fire and forget
+        }));
       }
 
       return;

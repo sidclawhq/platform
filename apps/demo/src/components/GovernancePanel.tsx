@@ -8,7 +8,6 @@ import type { ApprovalNotification } from '@/app/page';
 interface GovernancePanelProps {
   sessionId?: string;
   agentId: string;
-  apiKey: string;
   onApprovalResolved?: (notification: ApprovalNotification) => void;
 }
 
@@ -41,14 +40,15 @@ interface ApprovalData {
   trace_events: Array<Record<string, unknown>>;
 }
 
-export function GovernancePanel({ agentId, apiKey, onApprovalResolved }: GovernancePanelProps) {
+export function GovernancePanel({ agentId, onApprovalResolved }: GovernancePanelProps) {
   const [traces, setTraces] = useState<TraceData[]>([]);
   const [pendingApprovals, setPendingApprovals] = useState<ApprovalData[]>([]);
 
   const poll = useCallback(async () => {
+    if (document.hidden) return; // a forgotten tab shouldn't keep the database awake
     try {
       const res = await fetch(
-        `/api/governance?agentId=${agentId}&apiKey=${apiKey}`
+        `/api/governance?agentId=${agentId}`
       );
       if (!res.ok) return;
       const data = await res.json();
@@ -57,7 +57,7 @@ export function GovernancePanel({ agentId, apiKey, onApprovalResolved }: Governa
     } catch {
       // Silent fail on poll errors
     }
-  }, [agentId, apiKey]);
+  }, [agentId]);
 
   useEffect(() => {
     poll();
@@ -69,7 +69,7 @@ export function GovernancePanel({ agentId, apiKey, onApprovalResolved }: Governa
     await fetch('/api/approval-action', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ approvalId: approval.id, action, apiKey, note }),
+      body: JSON.stringify({ approvalId: approval.id, action, note }),
     });
 
     // Record outcome to finalize the trace (changes "IN PROGRESS" to "APPROVED"/"DENIED")
@@ -78,7 +78,6 @@ export function GovernancePanel({ agentId, apiKey, onApprovalResolved }: Governa
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          apiKey,
           agentId,
           traceId: approval.trace_id,
           status: action === 'approve' ? 'success' : 'error',

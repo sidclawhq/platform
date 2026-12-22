@@ -1,5 +1,6 @@
 import type { PrismaClient } from '../generated/prisma/index.js';
-import { createHmac } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
+import { isServerless, runInBackground } from '../lib/background.js';
 import { safeFetch, UrlSafetyError } from '../lib/url-safety.js';
 import { WebhookEventTypeValues, type WebhookEventType } from '@sidclaw/shared';
 
@@ -10,6 +11,9 @@ import { WebhookEventTypeValues, type WebhookEventType } from '@sidclaw/shared';
 export type { WebhookEventType };
 export const VALID_WEBHOOK_EVENT_TYPES: readonly WebhookEventType[] = WebhookEventTypeValues;
 
+/** How long a worker owns a delivery before another may pick it up. */
+export const WEBHOOK_LEASE_MS = 120_000;
+
 export class WebhookService {
   constructor(private readonly prisma: PrismaClient) {}
 
@@ -18,7 +22,13 @@ export class WebhookService {
    * This MUST be called AFTER the primary transaction commits.
    * Failures here do NOT affect the primary operation.
    */
-  async dispatch(tenantId: string, event: WebhookEventType, data: Record<string, unknown>): Promise<void> {
+  dispatch(tenantId: string, event: WebhookEventType, data: Record<string, unknown>): Promise<void> {
+    const work = this.queueAndSend(tenantId, event, data);
+    runInBackground(work); // most callers don't wait for this
+    return work;
+  }
+
+  private async queueAndSend(tenantId: string, event: WebhookEventType, data: Record<string, unknown>): Promise<void> {
     try {
       const endpoints = await this.prisma.webhookEndpoint.findMany({
         where: {
@@ -38,14 +48,22 @@ export class WebhookService {
         data,
       };
 
-      await this.prisma.webhookDelivery.createMany({
-        data: endpoints.map(endpoint => ({
-          endpoint_id: endpoint.id,
-          event_type: event,
-          payload: payload as any,
-          status: 'pending',
-        })),
-      });
+      // With no polling worker, send right away. The lease keeps the maintenance
+      // pass from sending the same delivery at the same time.
+      const sendNow = isServerless();
+      const deliveries = endpoints.map(endpoint => ({
+        ...(sendNow
+          ? { id: randomUUID(), status: 'retrying', next_retry_at: new Date(Date.now() + WEBHOOK_LEASE_MS) }
+          : { status: 'pending' }),
+        endpoint_id: endpoint.id,
+        event_type: event,
+        payload: payload as any,
+      }));
+      await this.prisma.webhookDelivery.createMany({ data: deliveries });
+
+      if (sendNow) {
+        await Promise.allSettled(deliveries.map(d => this.deliver((d as { id: string }).id)));
+      }
     } catch (error) {
       // Log but don't throw — webhook dispatch failures must not affect primary operations
       console.error('Webhook dispatch error:', error);

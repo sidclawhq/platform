@@ -7,6 +7,7 @@ import { errorHandlerPlugin } from './middleware/error-handler.js';
 import { authPlugin } from './middleware/auth.js';
 import { tenantPlugin } from './middleware/tenant.js';
 import { healthRoutes } from './routes/health.js';
+import { cronRoutes } from './routes/cron.js';
 import { agentRoutes } from './routes/agents.js';
 import { policyRoutes } from './routes/policies.js';
 import { approvalRoutes } from './routes/approvals.js';
@@ -74,6 +75,7 @@ export async function registerPlugins(app: FastifyInstance) {
 
   // Public routes
   await app.register(healthRoutes);
+  await app.register(cronRoutes);
 
   // API v1 routes — auth and tenant middleware scoped to /api/v1
   await app.register(async (api) => {

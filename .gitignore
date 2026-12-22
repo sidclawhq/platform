@@ -105,3 +105,4 @@ __pycache__/
 .venv/
 
 releasing.md
+dist-vercel/

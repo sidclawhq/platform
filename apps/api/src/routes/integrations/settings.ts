@@ -1,3 +1,4 @@
+import { runInBackground } from '../../lib/background.js';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { prisma } from '../../db/client.js';
@@ -140,11 +141,11 @@ export async function integrationSettingsRoutes(app: FastifyInstance) {
       const apiBaseUrl = process.env['API_BASE_URL'] ?? 'https://api.sidclaw.com';
       const telegramService = new TelegramService();
       const webhookSecret = merged.telegram?.webhook_secret ?? undefined;
-      telegramService.setWebhook(
+      runInBackground(telegramService.setWebhook(
         body.telegram.bot_token,
         `${apiBaseUrl}/api/v1/integrations/telegram/webhook`,
         webhookSecret,
-      ).catch(err => console.error('[Telegram webhook registration error]', err));
+      ).catch(err => console.error('[Telegram webhook registration error]', err)));
     }
 
     return reply.send({ data: formatIntegrations(merged) });

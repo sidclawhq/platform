@@ -6,7 +6,6 @@ import { ApprovalCard } from './ApprovalCard';
 
 interface GovernancePanelProps {
   agentId: string;
-  apiKey: string;
 }
 
 interface TraceData {
@@ -38,14 +37,15 @@ interface ApprovalData {
   trace_events: Array<Record<string, unknown>>;
 }
 
-export function GovernancePanel({ agentId, apiKey }: GovernancePanelProps) {
+export function GovernancePanel({ agentId }: GovernancePanelProps) {
   const [traces, setTraces] = useState<TraceData[]>([]);
   const [pendingApprovals, setPendingApprovals] = useState<ApprovalData[]>([]);
 
   const poll = useCallback(async () => {
+    if (document.hidden) return; // a forgotten tab shouldn't keep the database awake
     try {
       const res = await fetch(
-        `/api/governance?agentId=${agentId}&apiKey=${apiKey}`
+        `/api/governance?agentId=${agentId}`
       );
       if (!res.ok) return;
       const data = await res.json();
@@ -54,7 +54,7 @@ export function GovernancePanel({ agentId, apiKey }: GovernancePanelProps) {
     } catch {
       // Silent fail on poll errors
     }
-  }, [agentId, apiKey]);
+  }, [agentId]);
 
   useEffect(() => {
     poll();
@@ -66,7 +66,7 @@ export function GovernancePanel({ agentId, apiKey }: GovernancePanelProps) {
     await fetch('/api/approval-action', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ approvalId, action, apiKey, note, traceId, agentId }),
+      body: JSON.stringify({ approvalId, action, note, traceId, agentId }),
     });
     await poll();
   };

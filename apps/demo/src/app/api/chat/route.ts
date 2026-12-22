@@ -12,17 +12,18 @@ import { z } from 'zod';
 
 const SIDCLAW_API_URL = process.env.SIDCLAW_API_URL ?? 'http://localhost:4000';
 
+// Stays on the server. The browser never needs it.
+const apiKey = process.env.DEMO_ADMIN_API_KEY!;
+
 export async function POST(request: Request) {
-  const { messages, sessionId, agentId: clientAgentId, apiKey: clientApiKey } = await request.json();
+  const { messages, sessionId, agentId: clientAgentId } = await request.json();
 
-  // Prefer client-provided agentId/apiKey (resilient to dev server restarts clearing in-memory session store)
+  // Prefer the client-provided agentId (resilient to dev server restarts clearing in-memory session store)
   let agentId = clientAgentId;
-  let apiKey = clientApiKey;
 
-  if (!agentId || !apiKey) {
+  if (!agentId) {
     const session = await getOrCreateDemoSession(sessionId);
     agentId = session.agentId;
-    apiKey = session.apiKey;
   }
 
   const client = new AgentIdentityClient({

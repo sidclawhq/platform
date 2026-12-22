@@ -18,7 +18,6 @@ export interface ApprovalNotification {
 
 export default function DemoPage() {
   const [agentId, setAgentId] = useState<string | null>(null);
-  const [apiKey, setApiKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<ApprovalNotification[]>([]);
@@ -34,13 +33,12 @@ export default function DemoPage() {
           return;
         }
         const data = await res.json();
-        if (!data.agentId || !data.apiKey) {
-          setError('Setup returned incomplete credentials');
+        if (!data.agentId) {
+          setError('Setup returned no demo agent');
           setLoading(false);
           return;
         }
         setAgentId(data.agentId);
-        setApiKey(data.apiKey);
       } catch (e) {
         setError(`Setup failed: ${e instanceof Error ? e.message : String(e)}`);
       } finally {
@@ -88,12 +86,12 @@ export default function DemoPage() {
         <ChatInterface
           sessionId=""
           agentId={agentId!}
-          apiKey={apiKey!}
+         
           notifications={notifications}
         />
         <GovernancePanel
           agentId={agentId!}
-          apiKey={apiKey!}
+         
           onApprovalResolved={handleApprovalResolved}
         />
       </DemoLayout>

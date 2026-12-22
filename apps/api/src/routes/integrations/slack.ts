@@ -1,3 +1,4 @@
+import { runInBackground } from '../../lib/background.js';
 import { FastifyInstance } from 'fastify';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { ApprovalService } from '../../services/approval-service.js';
@@ -123,12 +124,12 @@ export async function slackRoutes(app: FastifyInstance) {
           ? 'This approval has expired. Create a new request.'
           : 'This approval has already been decided.';
         const msg = { response_type: 'ephemeral', text };
-        if (responseUrl) { fetch(responseUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(msg) }).catch(() => {}); }
+        if (responseUrl) { runInBackground(fetch(responseUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(msg) })); }
         return reply.header('content-type', 'application/json').send(msg);
       }
       if (appError.statusCode === 403) {
         const msg = { response_type: 'ephemeral', text: 'You cannot approve your own agent\'s requests (separation of duties).' };
-        if (responseUrl) { fetch(responseUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(msg) }).catch(() => {}); }
+        if (responseUrl) { runInBackground(fetch(responseUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(msg) })); }
         return reply.header('content-type', 'application/json').send(msg);
       }
       throw error;
@@ -161,7 +162,7 @@ export async function slackRoutes(app: FastifyInstance) {
     const slackBotToken = slackConfig?.bot_token as string | undefined;
 
     if (slackBotToken && channel && messageTs) {
-      fetch('https://slack.com/api/chat.update', {
+      runInBackground(fetch('https://slack.com/api/chat.update', {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${slackBotToken}`,
@@ -173,7 +174,7 @@ export async function slackRoutes(app: FastifyInstance) {
           text: `${emoji} ${verb} by ${slackUser}`,
           blocks: updatedBlocks,
         }),
-      }).catch(() => {});
+      }));
     }
 
     // Return 200 to Slack (no replace_original — we handle it via chat.update above)

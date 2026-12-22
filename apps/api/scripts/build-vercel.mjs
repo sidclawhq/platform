@@ -1,0 +1,66 @@
+// Builds the API as one Vercel Function, using Vercel's Build Output API.
+// Run from apps/api: node scripts/build-vercel.mjs
+import { build } from 'esbuild';
+import { nodeFileTrace } from '@vercel/nft';
+import { cp, mkdir, rm, writeFile, lstat, readlink, symlink } from 'node:fs/promises';
+import path from 'node:path';
+
+const root = path.resolve('../..');
+const out = path.resolve('.vercel/output');
+const func = path.join(out, 'functions/index.func');
+const entry = path.resolve('dist-vercel/index.mjs');
+
+await rm(out, { recursive: true, force: true });
+await rm('dist-vercel', { recursive: true, force: true });
+
+// Bundle our own code and the TypeScript-only shared package. npm packages and
+// the generated Prisma client stay as files, because they load assets at runtime.
+await build({
+  entryPoints: ['src/vercel.ts'],
+  outfile: entry,
+  bundle: true,
+  platform: 'node',
+  target: 'node22',
+  format: 'esm',
+  sourcemap: 'linked',
+  plugins: [{
+    name: 'externals',
+    setup(b) {
+      b.onResolve({ filter: /generated\/prisma\/index\.js$/ }, () => ({ path: '../src/generated/prisma/index.js', external: true }));
+      b.onResolve({ filter: /^[^./]/ }, (args) =>
+        args.kind === 'entry-point' || args.path.startsWith('@sidclaw/shared') ? undefined : { path: args.path, external: true });
+    },
+  }],
+});
+
+const { fileList, warnings } = await nodeFileTrace([entry], { base: root });
+const missing = [...warnings].filter((w) => /Cannot find module/.test(w.message) && !/pg-native|pino-pretty/.test(w.message));
+if (missing.length) console.warn(missing.map((w) => w.message.split('\n')[0]).join('\n'));
+
+const files = new Set(fileList);
+for (const rel of files) {
+  const from = path.join(root, rel);
+  const to = path.join(func, rel);
+  await mkdir(path.dirname(to), { recursive: true });
+  if ((await lstat(from)).isSymbolicLink()) await symlink(await readlink(from), to);
+  else await cp(from, to);
+}
+// Assets that tracing can't see: the Prisma query compiler and the API docs page.
+await cp('src/generated/prisma', path.join(func, 'apps/api/src/generated/prisma'), { recursive: true });
+await cp(path.join(root, 'node_modules/@fastify/swagger-ui/static'), path.join(func, 'node_modules/@fastify/swagger-ui/static'), { recursive: true });
+
+await writeFile(path.join(func, '.vc-config.json'), JSON.stringify({
+  runtime: 'nodejs22.x',
+  handler: path.relative(root, entry),
+  launcherType: 'Nodejs',
+  shouldAddHelpers: false, // Fastify reads the raw request itself
+  supportsResponseStreaming: true,
+  regions: ['fra1'], // next to the database
+  maxDuration: 60,
+}, null, 2));
+await writeFile(path.join(out, 'config.json'), JSON.stringify({
+  version: 3,
+  routes: [{ src: '/.*', dest: '/index' }],
+  crons: [{ path: '/internal/cron', schedule: '0 3 * * *' }],
+}, null, 2));
+console.log(`Function built with ${files.size} files.`);
