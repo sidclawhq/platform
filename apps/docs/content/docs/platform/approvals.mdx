@@ -123,7 +123,7 @@ curl "https://api.sidclaw.com/api/v1/approvals/count?status=pending" \
 
 ## Separation of duties
 
-Every live `approval_required` action needs an independent human reviewer or admin in the same workspace. The owner, registrant, effective policy author and human initiator cannot approve it, including through another account. A solo workspace can inspect a request and let it expire. An authorized reviewer or admin can deny it. Explicit `allow` and `deny` rules still apply.
+In a workspace with two or more members, every live `approval_required` action needs an independent human reviewer or admin. The owner, registrant, effective policy author and human initiator cannot approve it, including through another account. In a workspace with only one member, that admin can confirm an action alone. SidClaw records it as an owner confirmation (`not_applicable`), never as an independent review. An authorized reviewer or admin can deny it. Explicit `allow` and `deny` rules still apply.
 
 Slack, Microsoft Teams, Telegram and GitHub provide notifications. Open the SidClaw dashboard and sign in to decide. Chat buttons, API keys and display names cannot authorize a live decision.
 

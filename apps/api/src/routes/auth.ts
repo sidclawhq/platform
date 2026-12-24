@@ -12,7 +12,7 @@ import { provisionNewUser } from '../auth/provision.js';
 import { EmailService } from '../services/email-service.js';
 import { sealedCookie, readSealedCookie, clearedCookie } from '../lib/sealed-cookie.js';
 import { runInBackground } from '../lib/background.js';
-import { rateLimiter } from '../middleware/rate-limit.js';
+import { clearAuthAttempts, limitAuthAttempts, networkOf, type AuthLimit } from '../lib/auth-throttle.js';
 
 const sessionManager = new SessionManager(prisma);
 const dashboardUrl = process.env['DASHBOARD_URL'] ?? 'http://localhost:3000';
@@ -226,6 +226,10 @@ export async function authRoutes(app: FastifyInstance) {
     const body = SignupSchema.parse(request.body);
     const emailPassword = new EmailPasswordProvider();
 
+    await limitAuthAttempts([
+      { name: 'signup-ip', subject: networkOf(request.ip), limit: 10, windowSeconds: 3600 },
+    ]);
+
     if (!emailPassword.validateEmail(body.email)) {
       throw new ValidationError('Invalid email format');
     }
@@ -268,6 +272,18 @@ export async function authRoutes(app: FastifyInstance) {
     const body = EmailLoginSchema.parse(request.body);
     const emailPassword = new EmailPasswordProvider();
 
+    // The account-wide limit is generous, so that a stranger cannot easily
+    // lock the owner out, and still far too low for guessing a password.
+    const network = networkOf(request.ip);
+    const account: AuthLimit[] = [
+      { name: 'login-account-ip', subject: `${body.email}\0${network}`, limit: 10, windowSeconds: 900 },
+      { name: 'login-account', subject: body.email, limit: 100, windowSeconds: 3600 },
+    ];
+    await limitAuthAttempts([
+      { name: 'login-ip', subject: network, limit: 30, windowSeconds: 900 },
+      ...account,
+    ]);
+
     const user = await prisma.user.findUnique({
       where: { email: body.email },
       include: { tenant: true },
@@ -281,6 +297,7 @@ export async function authRoutes(app: FastifyInstance) {
     if (!valid) {
       throw new UnauthorizedError('Invalid email or password');
     }
+    await clearAuthAttempts(account);
 
     await prisma.user.update({
       where: { id: user.id },
@@ -611,15 +628,9 @@ export async function authRoutes(app: FastifyInstance) {
   const RESET_TOKEN_TTL_MS = 60 * 60 * 1000; // 1 hour
 
   app.post('/auth/password-reset/request', async (request, reply) => {
-    const throttle = await rateLimiter.check(`pwreset:${request.ip}`, 5, 900);
-    if (!throttle.allowed) {
-      return reply.status(429).send({
-        error: 'rate_limit_exceeded',
-        message: 'Too many reset requests. Try again later.',
-        status: 429,
-        request_id: request.id,
-      });
-    }
+    await limitAuthAttempts([
+      { name: 'reset-ip', subject: networkOf(request.ip), limit: 5, windowSeconds: 900 },
+    ]);
 
     const body = PasswordResetRequestSchema.parse(request.body);
     const genericResponse = {
@@ -669,6 +680,9 @@ export async function authRoutes(app: FastifyInstance) {
 
   app.post('/auth/password-reset/confirm', async (request, reply) => {
     const body = PasswordResetConfirmSchema.parse(request.body);
+    await limitAuthAttempts([
+      { name: 'reset-confirm-ip', subject: networkOf(request.ip), limit: 20, windowSeconds: 900 },
+    ]);
     const emailPassword = new EmailPasswordProvider();
 
     const passwordCheck = emailPassword.validatePassword(body.password);

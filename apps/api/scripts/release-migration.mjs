@@ -1,4 +1,4 @@
-// One-release, opt-in deployment gate. Run after the function build, never on startup.
+// Opt-in deployment gate: SIDCLAW_RELEASE_MIGRATION names any known migration. Run after the function build, never on startup.
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -7,7 +7,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 
-const migration = '20261222000000_independent_review';
 const selected = process.env.SIDCLAW_RELEASE_MIGRATION;
 const sha = value => createHash('sha256').update(value).digest('hex');
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -17,7 +16,6 @@ function requireCondition(ok, name) {
   if (!ok) throw new Error(name);
 }
 async function deploy() {
-  requireCondition(selected === migration, 'release');
   if (!local) {
     requireCondition(process.env.VERCEL === '1' && process.env.VERCEL_ENV === 'production', 'environment');
     requireCondition(sha(process.env.VERCEL_PROJECT_ID ?? '') ===
@@ -45,14 +43,14 @@ async function deploy() {
   phase('endpoint-verified');
   const files = readdirSync(root+'prisma/migrations',{withFileTypes:true})
     .filter(entry => entry.isDirectory()).map(entry=>entry.name).sort();
-  requireCondition(files.length === 14 && files.at(-1) === migration, 'manifest');
+  requireCondition(files.includes(selected), 'release');
   const client = new pg.Client({connectionString:url.href,connectionTimeoutMillis:15000,statement_timeout:20000});
   client.on('error', () => { process.exitCode = 1; });
   await client.connect();
   try {
     const history = async () => {
       const {rows} = await client.query('SELECT migration_name, checksum, finished_at FROM public._prisma_migrations WHERE rolled_back_at IS NULL ORDER BY migration_name');
-      requireCondition([13,14].includes(rows.length),'history-size');
+      requireCondition(rows.length > 0 && rows.length <= files.length,'history-size');
       for (const [i,row] of rows.entries()) {
         requireCondition(row.finished_at && row.migration_name === files[i], 'history-state');
         requireCondition(row.checksum === sha(readFileSync(root+'prisma/migrations/'+files[i]+'/migration.sql')), 'checksum');
@@ -61,7 +59,7 @@ async function deploy() {
     };
     const count = await history();
     phase('history-verified');
-    if (count === 13) {
+    if (count < files.length) {
       const pkg = createRequire(import.meta.url).resolve('prisma/package.json');
       const run = path.resolve(path.dirname(pkg), JSON.parse(readFileSync(pkg, 'utf8')).bin.prisma);
       const migrationURL = new URL(url);
@@ -73,7 +71,7 @@ async function deploy() {
         TMPDIR:process.env.TMPDIR, DATABASE_URL:migrationURL.href, CHECKPOINT_DISABLE:'1', PRISMA_HIDE_UPDATE_MESSAGE:'1', DOTENV_CONFIG_PATH:'/dev/null' };
       execFileSync(process.execPath,[run,'migrate','deploy'],{cwd:root,env,stdio:'pipe',timeout:120000});
     }
-    requireCondition(await history() === 14,'migration-result');
+    requireCondition(await history() === files.length,'migration-result');
     phase('schema-current');
     const results = await client.query(readFileSync(root+'scripts/review-readiness.sql','utf8'));
     const data = results.find(r=>r.command==='SELECT').rows;
@@ -93,7 +91,7 @@ if (selected) {
   try { await deploy(); }
   catch (err) {
     const permitted = ['release','environment','project','protocol','local-target','target','parameters','schema',
-      'manifest','history-size','history-state','checksum','migration-result'];
+      'history-size','history-state','checksum','migration-result'];
     const reason = permitted.includes(err.message) ? err.message : 'operation';
     console.error('SidClaw migration halted',reason);
     process.exitCode = 1;

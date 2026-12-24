@@ -8,7 +8,6 @@ import {
 import type { FastifyInstance } from 'fastify';
 import type { PrismaClient } from '../../generated/prisma/index.js';
 import { createHash } from 'node:crypto';
-import { rateLimiter } from '../../middleware/rate-limit.js';
 
 let app: FastifyInstance;
 let prisma: PrismaClient;
@@ -65,7 +64,6 @@ async function login(password: string) {
 beforeEach(async () => {
   await cleanDatabase(prisma);
   await seedTestData(prisma);
-  rateLimiter.reset();
   await signupUser();
 });
 

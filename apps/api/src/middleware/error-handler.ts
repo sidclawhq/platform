@@ -10,6 +10,8 @@ async function errorHandlerPluginImpl(app: FastifyInstance) {
     // Handle our typed errors
     if (error instanceof AppError) {
       request.log.warn({ statusCode: error.statusCode }, 'Request rejected');
+      const wait = error.details?.['retry_after_seconds'];
+      if (error.statusCode === 429 && typeof wait === 'number') reply.header('Retry-After', String(wait));
       return reply.status(error.statusCode).send({
         error: error.code,
         message: error.message,

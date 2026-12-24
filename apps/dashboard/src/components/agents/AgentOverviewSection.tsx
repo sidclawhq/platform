@@ -80,7 +80,9 @@ export function AgentOverviewSection({ agent, onUpdated }: AgentOverviewSectionP
       </dl>
       <div className="mt-4 space-y-3 border-t border-border pt-3 text-sm text-text-secondary">
         <h3 className="font-medium text-foreground">Independent review</h3>
-        <p>{!agent.owner_user_id || readiness?.owner_linked === false
+        <p>{readiness?.solo_workspace
+          ? 'You are the only member of this workspace, so you can confirm its actions yourself. They are recorded as your own confirmation, not as an independent review.'
+          : !agent.owner_user_id || readiness?.owner_linked === false
           ? 'Approval is blocked. Confirm the owner and verify their identity in Settings → Users. Then evaluate the action again.'
           : !readiness ? 'Reviewer availability is unknown.'
           : readiness.eligible_reviewers === 0 ? 'No independent reviewer available. Verify the registrant and another reviewer or admin in Settings → Users.'

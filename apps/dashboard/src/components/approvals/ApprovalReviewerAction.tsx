@@ -35,6 +35,8 @@ export function ApprovalReviewerAction({
     );
   }
 
+  // The only member of a workspace may confirm. The API decides and records it.
+  const solo = request.review_mode === 'solo';
   const parties = [
     request.owner_user_id_at_request,
     request.registrant_user_id_at_request,
@@ -45,9 +47,9 @@ export function ApprovalReviewerAction({
     blocked = 'The review deadline is missing or has passed. Evaluate the action again.';
   } else if (request.policy_version_at_request !== request.policy_rule.policy_version) {
     blocked = 'The policy changed or its original version is unknown. Evaluate the action again.';
-  } else if (parties.some(id => !id)) {
+  } else if (!solo && parties.some(id => !id)) {
     blocked = 'Identity records are incomplete. Ask an admin to confirm the owner and policy, then evaluate the action again.';
-  } else if (!user || parties.includes(user.id) || request.initiator_user_id === user.id) {
+  } else if (!solo && (!user || parties.includes(user.id) || request.initiator_user_id === user.id)) {
     blocked = 'You are involved in this action. Ask an independent reviewer or admin to review it.';
   }
 
@@ -58,7 +60,7 @@ export function ApprovalReviewerAction({
 
       if (action === 'approve') {
         await api.approveRequest(approvalId, body);
-        toast.success('Approved');
+        toast.success(solo ? 'Confirmed' : 'Approved');
       } else {
         await api.denyRequest(approvalId, body);
         toast.success('Denied');
@@ -90,8 +92,10 @@ export function ApprovalReviewerAction({
       </h3>
 
       <p role="status" className="mt-2 text-sm text-text-secondary">
-        {blocked ?? 'Only an independent reviewer or admin can approve. Owners, registrants, policy authors and initiators cannot approve their own work.'}
-        {' '}Without an eligible reviewer, the request can be denied or left to expire.
+        {blocked ?? (solo
+          ? 'You are the only member of this workspace, so you can confirm this action yourself. It is recorded as your own confirmation, not as an independent review.'
+          : 'Only an independent reviewer or admin can approve. Owners, registrants, policy authors and initiators cannot approve their own work.')}
+        {!solo && ' Without an eligible reviewer, the request can be denied or left to expire.'}
       </p>
 
       <textarea
@@ -111,7 +115,7 @@ export function ApprovalReviewerAction({
           disabled={loading !== null || !!blocked}
           className="rounded bg-accent-green/80 px-6 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-green disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          {loading === 'approve' ? 'Approving...' : 'Approve'}
+          {loading === 'approve' ? 'Approving...' : solo ? 'Approve as owner' : 'Approve'}
         </button>
         <button
           type="button"

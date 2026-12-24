@@ -305,25 +305,63 @@ describe('Double-approve race condition', () => {
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 describe('Single-user workspace approval', () => {
-  it('rejects self-approval in a single-user workspace', async () => {
-    // seedTestData creates one user — single-user workspace
-    const evalResult = await evaluateApprovalRequired();
+  const approveAsOwner = async (id: string) => app.inject({
+    method: 'POST',
+    url: `/api/v1/approvals/${id}/approve`,
+    headers: await sessionHeaders(prisma, testData.user.id, testData.tenant.id),
+    payload: {},
+  });
+  const claim = (id: string, trace_id: string) => app.inject({
+    method: 'POST',
+    url: `/api/v1/approvals/${id}/claim`,
+    headers: { authorization: `Bearer ${testData.rawApiKey}` },
+    payload: { agent_id: testData.agent.id, trace_id },
+  });
 
+  it('lets the only member confirm, labels it as not independent, and releases it once', async () => {
+    // As created by an API key: nobody is linked as owner, registrant or author.
+    await prisma.user.update({ where: { id: testData.user.id }, data: { person_id: null } });
+    await prisma.agent.update({
+      where: { id: testData.agent.id }, data: { owner_user_id: null, registrant_user_id: null },
+    });
+    await prisma.policyRule.updateMany({ data: { author_user_id: null } });
+    const { approval_request_id: id, trace_id } = await evaluateApprovalRequired();
+
+    const res = await approveAsOwner(id);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({ status: 'approved', review_mode: 'solo', separation_of_duties_check: 'not_applicable' });
+    const event = await prisma.auditEvent.findFirstOrThrow({
+      where: { approval_request_id: id, event_type: 'approval_granted' },
+    });
+    expect(event.description).toContain('not an independent review');
+
+    expect((await claim(id, trace_id)).statusCode).toBe(200);
+    expect((await claim(id, trace_id)).statusCode).toBe(409);
+  });
+
+  it('never lets an API key confirm', async () => {
+    const { approval_request_id: id } = await evaluateApprovalRequired();
     const res = await app.inject({
-      method: 'POST',
-      url: `/api/v1/approvals/${evalResult.approval_request_id}/approve`,
-      headers: await sessionHeaders(prisma, testData.user.id, testData.tenant.id),
-      payload: { approver_name: 'Test Owner' }, // Same as agent owner
+      method: 'POST', url: `/api/v1/approvals/${id}/approve`,
+      headers: { authorization: `Bearer ${testData.rawApiKey}` }, payload: {},
     });
-
     expect(res.statusCode).toBe(403);
-    expect(res.json().error).toBe('forbidden');
-    const pending = await prisma.approvalRequest.findUniqueOrThrow({
-      where: { id: evalResult.approval_request_id },
-    });
-    expect(pending.status).toBe('pending');
-    expect(pending.reviewer_user_id).toBeNull();
-    expect(pending.claimed_at).toBeNull();
+  });
+
+  it('refuses a confirmation of a policy that changed since the request', async () => {
+    const { approval_request_id: id } = await evaluateApprovalRequired();
+    await prisma.policyRule.updateMany({ data: { policy_version: { increment: 1 } } });
+    expect((await approveAsOwner(id)).statusCode).toBe(409);
+  });
+
+  it('stops an unused confirmation once a second member joins', async () => {
+    const { approval_request_id: id, trace_id } = await evaluateApprovalRequired();
+    expect((await approveAsOwner(id)).statusCode).toBe(200);
+    await prisma.user.create({ data: {
+      tenant_id: testData.tenant.id, email: 'second@example.com', name: 'Second', role: 'viewer', auth_provider: 'email',
+    } });
+    expect((await claim(id, trace_id)).statusCode).toBeGreaterThanOrEqual(403);
+    expect((await prisma.approvalRequest.findUniqueOrThrow({ where: { id } })).claimed_at).toBeNull();
   });
 
   it('still blocks self-approval in multi-user workspace', async () => {

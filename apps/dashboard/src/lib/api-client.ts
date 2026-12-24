@@ -49,7 +49,7 @@ export interface AgentListResponse {
 
 export interface AgentDetail extends AgentSummary {
   registrant_user_id: string | null;
-  approval_readiness?: { owner_linked: boolean; eligible_reviewers: number };
+  approval_readiness?: { owner_linked: boolean; eligible_reviewers: number; solo_workspace?: boolean };
   stats: {
     policy_count: { allow: number; approval_required: number; deny: number };
     pending_approvals: number;
@@ -206,6 +206,8 @@ export interface ApprovalDetailResponse {
   owner_user_id_at_request: string | null;
   reviewer_user_id: string | null;
   separation_of_duties_check: string;
+  independence_version?: number | null;
+  review_mode?: 'independent' | 'solo';
   agent: {
     id: string;
     name: string;

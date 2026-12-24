@@ -5,9 +5,11 @@ description: Get governance on your first agent action in under 2 minutes.
 
 # Quick Start
 
-**Trying it alone?** Use the [local simulation](/docs/integrations/sidclaw-demo). Demo decisions cannot authorize live actions.
+**Just looking?** Use the [local simulation](/docs/integrations/sidclaw-demo). Demo decisions cannot authorize live actions.
 
-**Connecting a live workspace?** [Set up independent review](/docs/concepts/approval#separation-of-duties) before running a tool that needs approval. Arrange for two distinct workspace admins to verify each other and all participants. You need a verified owner, a verified registrant, a verified policy author and a separate eligible reviewer. One person may own the agent and author the policy.
+**Working alone?** You can approve your own agent's requests while you are the only member of the workspace. They are recorded as owner confirmations.
+
+**Working in a team?** [Set up independent review](/docs/concepts/approval#separation-of-duties) before running a tool that needs approval. Arrange for two distinct workspace admins to verify each other and all participants. You need a verified owner, a verified registrant, a verified policy author and a separate eligible reviewer. One person may own the agent and author the policy.
 
 ## The fast path (recommended)
 
@@ -38,7 +40,7 @@ Your project includes 3 demo tools, each hitting a different policy:
 | Tool | Policy | What you see |
 |------|--------|-------------|
 | `search_docs` | **allow** | Executes immediately. The trace appears in the [audit log](https://app.sidclaw.com/dashboard/audit). |
-| `send_email` | **approval_required** | Paused. Ask an independent reviewer to open the [queue](https://app.sidclaw.com/dashboard/approvals) and decide. Without a reviewer, the operation stays blocked. |
+| `send_email` | **approval_required** | Paused. Open the [queue](https://app.sidclaw.com/dashboard/approvals) and decide. In a team, an independent reviewer decides. |
 | `export_data` | **deny** | Blocked before execution. The SDK throws `ActionDeniedError`. |
 
 This is the core loop: **Identity > Policy > Approval > Trace**. Every agent action is evaluated, and every decision is recorded.

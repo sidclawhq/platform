@@ -9,7 +9,7 @@ When the policy engine returns `approval_required`, an approval request is creat
 
 ## Endpoint Summary
 
-Every live `approval_required` action needs an independent human reviewer or admin in the same workspace. The owner, registrant, effective policy author and human initiator cannot approve it, including through another account. A solo workspace can inspect a request and let it expire. An authorized reviewer or admin can deny it. Explicit `allow` and `deny` rules still apply.
+In a workspace with two or more members, every live `approval_required` action needs an independent human reviewer or admin. The owner, registrant, effective policy author and human initiator cannot approve it, including through another account. In a workspace with only one member, that admin can confirm an action alone. SidClaw records it as an owner confirmation (`not_applicable`), never as an independent review. An authorized reviewer or admin can deny it. Explicit `allow` and `deny` rules still apply.
 
 | Method | Path | Description | Auth |
 |---|---|---|---|

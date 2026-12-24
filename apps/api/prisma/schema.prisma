@@ -387,3 +387,12 @@ model ReviewEvidence {
 
   @@index([tenant_id, subject_id, recorded_at])
 }
+
+// Shared sign-in attempt counters. Keys are hashes of an address or account.
+model AuthThrottle {
+  key      String   @id
+  count    Int
+  reset_at DateTime @db.Timestamptz(3)
+
+  @@index([reset_at])
+}

@@ -3,7 +3,7 @@ import { PrismaClient } from '../generated/prisma/index.js';
 import { ConflictError, ForbiddenError, NotFoundError } from '../errors.js';
 import { IntegrityService } from './integrity-service.js';
 
-import { lockRequest, reviewer, verifyIndependentReview, type ReviewActor } from './independent-review.js';
+import { lockRequest, reviewer, reviewMode, verifyIndependentReview, type ReviewActor, type ReviewMode } from './independent-review.js';
 
 interface ApprovalDecision extends ReviewActor {
   decision_note?: string;
@@ -30,6 +30,8 @@ interface ApprovalWithContext {
   separation_of_duties_check: string;
   risk_classification: string | null;
   context_snapshot: Record<string, unknown> | null;
+  /** 'solo' while the workspace has one member, who may confirm actions alone. */
+  review_mode: ReviewMode;
 
   agent: {
     id: string;
@@ -74,8 +76,9 @@ export class ApprovalService {
       const approval = await lockRequest(tx, approvalRequestId, decision.tenantId);
       const user = await reviewer(tx, decision);
       if (approval.status !== 'pending') throw new ConflictError(`Approval request is already ${approval.status}`);
+      let mode: ReviewMode;
       try {
-        await verifyIndependentReview(tx, approval, user);
+        mode = await verifyIndependentReview(tx, approval, user);
       } catch (error) {
         if (!(error instanceof ForbiddenError || error instanceof ConflictError)) throw error;
         // Commit a distinct refusal record without overwriting a pending decision.
@@ -99,10 +102,10 @@ export class ApprovalService {
           decided_at: new Date(),
           approver_name: user.name,
           reviewer_user_id: user.id,
-          reviewer_person_id: user.person_id,
+          reviewer_person_id: mode === 'solo' ? null : user.person_id,
           decision_channel: 'dashboard',
           decision_note: decision.decision_note ?? null,
-          separation_of_duties_check: 'pass',
+          separation_of_duties_check: mode === 'solo' ? 'not_applicable' : 'pass',
         },
       });
 
@@ -118,9 +121,10 @@ export class ApprovalService {
       // 5. Create AuditEvent: approval_granted
       const eventId = randomUUID();
       const timestamp = new Date();
-      const description = decision.decision_note
-        ? `Approved by ${user.name}: ${decision.decision_note}`
+      const verdict = mode === 'solo'
+        ? `Confirmed by ${user.name}, the only workspace member (not an independent review)`
         : `Approved by ${user.name}`;
+      const description = decision.decision_note ? `${verdict}: ${decision.decision_note}` : verdict;
       const hash = await integrity.computeEventHash(
         tx as unknown as PrismaClient,
         approval.trace_id,
@@ -148,7 +152,7 @@ export class ApprovalService {
           status: 'approved',
           timestamp,
           integrity_hash: hash,
-          metadata: { reviewer_user_id: user.id, review_version: 1, channel: 'dashboard' },
+          metadata: { reviewer_user_id: user.id, review_version: 1, channel: 'dashboard', review_mode: mode },
         },
       });
 
@@ -291,13 +295,16 @@ export class ApprovalService {
           row.initiator_key_id !== (actor.apiKeyId ?? null) || row.initiator_user_id !== (actor.userId ?? null)) {
         throw new ForbiddenError('Release requires the original action and principal');
       }
-      if (row.status !== 'approved' || row.claimed_at || row.separation_of_duties_check !== 'pass' ||
-          !row.reviewer_user_id || !row.reviewer_person_id) {
-        throw new ConflictError('No unclaimed independent approval');
+      const solo = row.separation_of_duties_check === 'not_applicable' && row.independence_version === 1;
+      if (row.status !== 'approved' || row.claimed_at || !row.reviewer_user_id ||
+          !(solo || (row.separation_of_duties_check === 'pass' && row.reviewer_person_id))) {
+        throw new ConflictError('No unclaimed approval');
       }
       const user = await reviewer(tx, { tenantId: actor.tenantId, userId: row.reviewer_user_id });
-      if (user.person_id !== row.reviewer_person_id) throw new ForbiddenError('Reviewer identity changed');
-      await verifyIndependentReview(tx, row, user);
+      if (!solo && user.person_id !== row.reviewer_person_id) throw new ForbiddenError('Reviewer identity changed');
+      if ((await verifyIndependentReview(tx, row, user) === 'solo') !== solo) {
+        throw new ConflictError('Workspace membership changed. Re-evaluate the action.');
+      }
       const trace = await tx.auditTrace.findFirst({
         where: { id: trace_id, agent_id, tenant_id: actor.tenantId, final_outcome: 'in_progress' },
         select: { id: true },
@@ -372,6 +379,7 @@ export class ApprovalService {
       ...approval,
       agent: approval.agent,
       policy_rule: approval.policy_rule,
+      review_mode: await reviewMode(client, approval.tenant_id),
       trace_events: traceEvents,
       context_snapshot: approval.context_snapshot as Record<string, unknown> | null,
     };

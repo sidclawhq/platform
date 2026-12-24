@@ -1,3 +1,4 @@
+import { reviewMode } from './independent-review.js';
 import { randomUUID } from 'crypto';
 import type { PrismaClient, Prisma } from '../generated/prisma/index.js';
 import type { AgentCreateInput, AgentUpdateInput } from '@sidclaw/shared';
@@ -159,6 +160,7 @@ export class AgentService {
         ...agent,
         approval_readiness: {
           owner_linked: Boolean(owner),
+          solo_workspace: await reviewMode(this.prisma, agent.tenant_id) === 'solo',
           eligible_reviewers: owner && registrant ? new Set(candidates.map(u => u.person_id)).size : 0,
         },
         stats: {

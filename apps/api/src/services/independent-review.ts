@@ -22,17 +22,32 @@ export async function reviewer(tx: Prisma.TransactionClient, actor: ReviewActor)
   await tx.$queryRaw`SELECT id FROM "User" WHERE tenant_id = ${actor.tenantId} AND id = ${actor.userId} FOR SHARE`;
   const user = await tx.user.findFirst({
     where: { id: actor.userId, tenant_id: actor.tenantId, role: { in: ['admin', 'reviewer'] } },
-    select: { id: true, name: true, person_id: true },
+    select: { id: true, name: true, role: true, person_id: true },
   });
   if (!user) throw new ForbiddenError('Reviewer membership required');
   return user;
+}
+
+export type ReviewMode = 'independent' | 'solo';
+
+/**
+ * 'solo' when the workspace has a single member, who must be an admin. There
+ * is nobody else to ask, so that person may confirm an action themselves. It
+ * is recorded as a confirmation, never as an independent review. Adding a
+ * second member ends this at once, also for confirmations not yet used.
+ */
+export async function reviewMode(
+  tx: Pick<Prisma.TransactionClient, 'user'>, tenantId: string,
+): Promise<ReviewMode> {
+  const members = await tx.user.findMany({ where: { tenant_id: tenantId }, select: { role: true }, take: 2 });
+  return members.length === 1 && members[0]!.role === 'admin' ? 'solo' : 'independent';
 }
 
 // Both approval and release consult the same snapshot. Missing legacy evidence
 // requires reevaluation, never a name-based or membership-count fallback.
 export async function verifyIndependentReview(
   tx: Prisma.TransactionClient, row: ApprovalRequest, user: { id: string; person_id: string | null },
-) {
+): Promise<ReviewMode> {
   const [workspace] = await tx.$queryRaw<{ approval_release_paused: boolean }[]>`
     SELECT approval_release_paused FROM "Tenant" WHERE id = ${row.tenant_id} FOR SHARE
   `;
@@ -43,8 +58,9 @@ export async function verifyIndependentReview(
   const registrant = row.registrant_user_id_at_request;
   const author = row.policy_author_user_id_at_request;
   const tenant_id = row.tenant_id;
+  const mode = await reviewMode(tx, tenant_id);
   if (row.independence_version !== 1 || !row.expires_at || row.expires_at <= new Date() ||
-      !owner || !registrant || !author || !row.agent_revision_at_request || !row.policy_version_at_request ||
+      (mode === 'independent' && (!owner || !registrant || !author)) || !row.agent_revision_at_request || !row.policy_version_at_request ||
       Boolean(row.initiator_key_id) === Boolean(row.initiator_user_id)) {
     throw new ConflictError('Review context incomplete or expired. Verify ownership and policy, then re-evaluate.');
   }
@@ -61,6 +77,8 @@ export async function verifyIndependentReview(
     select: { id: true },
   });
   if (!agent || !rule) throw new ConflictError('Agent or policy changed. Re-evaluate the action.');
+  if (mode === 'solo') return mode;
+  if (!owner || !registrant || !author) throw new ConflictError('Review context incomplete');
   const conflicts = new Set([owner, registrant, author]);
   if (row.initiator_user_id) conflicts.add(row.initiator_user_id);
   await tx.$queryRaw`SELECT id FROM "User" WHERE tenant_id = ${tenant_id}
@@ -74,4 +92,5 @@ export async function verifyIndependentReview(
   if (conflicts.has(user.id) || people.some(person => person.person_id === user.person_id)) {
     throw new ForbiddenError('An independent reviewer is required (separation of duties)');
   }
+  return mode;
 }

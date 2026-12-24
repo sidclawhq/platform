@@ -146,7 +146,9 @@ export function ApprovalDetailSections({ data }: { data: ApprovalDetailResponse 
           </div>
           <div className="flex items-center gap-2">
             <span className="text-xs text-text-muted">Separation of duties:</span>
-            {data.status === 'approved' && (!data.reviewer_user_id || !data.owner_user_id_at_request || data.separation_of_duties_check !== 'pass')
+            {data.status === 'approved' && data.separation_of_duties_check === 'not_applicable' && data.independence_version === 1
+              ? <span className="text-xs text-text-secondary">Confirmed by the only workspace member · not an independent review</span>
+              : data.status === 'approved' && (!data.reviewer_user_id || !data.owner_user_id_at_request || data.separation_of_duties_check !== 'pass')
               ? <span className="text-xs text-text-secondary">Historical decision · independent review unverified</span>
               : <SodBadge check={data.separation_of_duties_check} />}
           </div>

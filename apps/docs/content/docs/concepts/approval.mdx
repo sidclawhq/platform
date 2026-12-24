@@ -56,7 +56,7 @@ This context appears on the approval card, giving the reviewer the information t
 
 ## Separation of Duties
 
-Every live `approval_required` action needs an independent human reviewer or admin in the same workspace. The owner, registrant, effective policy author and human initiator cannot approve it, including through another account. A solo workspace can inspect a request and let it expire. An authorized reviewer or admin can deny it. Explicit `allow` and `deny` rules still apply.
+In a workspace with two or more members, every live `approval_required` action needs an independent human reviewer or admin. The owner, registrant, effective policy author and human initiator cannot approve it, including through another account. In a workspace with only one member, that admin can confirm an action alone. SidClaw records it as an owner confirmation (`not_applicable`), never as an independent review. An authorized reviewer or admin can deny it. Explicit `allow` and `deny` rules still apply.
 
 1. In **Settings → Users**, have an admin verify each human against organizational records. Link alternate accounts to the same person. Another admin must verify your account. Never attest a shared account or bot.
 2. In **Agents**, confirm the accountable workspace member and check reviewer availability. For an older agent, use **Confirm or change owner**. Review and save the applicable policy as its accountable author.
@@ -65,7 +65,7 @@ Every live `approval_required` action needs an independent human reviewer or adm
 
 Slack, Microsoft Teams, Telegram and GitHub provide notifications. Open the SidClaw dashboard and sign in to decide. Chat buttons, API keys and display names cannot authorize a live decision.
 
-The decision records the signed-in reviewer and the original owner. A historical `not_applicable` entry does not prove independence. Keep legacy decisions separate from current approvals. Only an isolated simulation permits solo confirmation.
+The decision records the signed-in reviewer and the original owner. A historical `not_applicable` entry does not prove independence. Keep legacy decisions separate from current approvals. An owner confirmation in a one-member workspace is also `not_applicable`: it shows that a person agreed, not that someone independent did.
 
 ### Who verifies people?
 

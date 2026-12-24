@@ -67,6 +67,7 @@ export async function cleanDatabase(client: PrismaClient): Promise<void> {
   await client.session.deleteMany();
   await client.agent.deleteMany();
   await client.passwordResetToken.deleteMany();
+  await client.authThrottle.deleteMany();
   await client.user.deleteMany();
   await client.tenant.deleteMany();
 }
