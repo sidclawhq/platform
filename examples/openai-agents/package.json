@@ -8,7 +8,7 @@
   },
   "dependencies": {
     "@openai/agents": "^0.14.0",
-    "@sidclaw/sdk": "^0.1.10",
+    "@sidclaw/sdk": "^0.2.1",
     "openai": "^4.60.0",
     "zod": "^3.23.8"
   },

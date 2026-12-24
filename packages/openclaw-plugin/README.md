@@ -159,7 +159,7 @@ createSidClawOpenClawPluginEntry({
 
 ## Compatibility
 
-- Version 0.4 requires `@sidclaw/sdk` at `^0.2.0` and a SidClaw API with
+- Version 0.4 requires `@sidclaw/sdk` at `^0.2.1` and a SidClaw API with
   single-use execution claims. Update the SDK and plugin together. Confirm
   that the host enforces blocked decisions before enabling live workflows.
 - `openclaw` is an **optional peer dependency** at `>=2026.4.0`. The plugin
