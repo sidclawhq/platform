@@ -2,23 +2,9 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import { toast } from 'sonner';
-import { api, ApiError } from '@/lib/api-client';
+import { api, ApiError, type WorkspaceMember } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth-context';
 import { usePermissions } from '@/lib/permissions';
-
-interface UserRow {
-  id: string;
-  email: string;
-  name: string;
-  role: string;
-  last_login_at: string | null;
-  created_at: string;
-}
-
-interface UsersResponse {
-  data: UserRow[];
-  pagination: { total: number; limit: number; offset: number };
-}
 
 function formatRelativeTime(iso: string | null): string {
   if (!iso) return 'Never';
@@ -35,15 +21,14 @@ function formatRelativeTime(iso: string | null): string {
 export default function UsersPage() {
   const { user: currentUser } = useAuth();
   const { isAdmin } = usePermissions();
-  const [users, setUsers] = useState<UserRow[]>([]);
+  const [users, setUsers] = useState<WorkspaceMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const fetchUsers = useCallback(async () => {
     try {
-      const result = await api.get<UsersResponse>('/api/v1/users');
-      setUsers(result.data);
+      setUsers(await api.listWorkspaceMembers());
     } catch {
       toast.error('Failed to load users');
     } finally {
@@ -84,6 +69,26 @@ export default function UsersPage() {
     }
   };
 
+  const verifyIdentity = async (target: WorkspaceMember, choice: string) => {
+    if (!choice || !currentUser || target.id === currentUser.id || target.person_id) return;
+    const existing = users.find(member => member.id === choice && member.person_id);
+    if (choice !== 'distinct' && !existing) return;
+    const claim = existing
+      ? `${target.email} and ${existing.email} belong to the same person`
+      : `${target.email} belongs to a distinct human with no other verified account in this workspace`;
+    if (!window.confirm(`Confirm that you independently verified that ${claim}. This affects live approval eligibility.`)) return;
+    setUpdatingId(target.id);
+    try {
+      await api.patch(`/api/v1/users/${target.id}/identity`, existing ? { same_person_as: existing.id } : {});
+      toast.success('Identity verified');
+      await fetchUsers();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : 'Could not verify identity');
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
   const handleDelete = async (userId: string) => {
     setUpdatingId(userId);
     try {
@@ -108,12 +113,13 @@ export default function UsersPage() {
         <div>
           <h1 className="text-lg font-medium text-foreground">Users</h1>
           <p className="mt-1 text-sm text-text-secondary">
-            Manage team members and their roles.
+            Verify each human against your organization’s records before live review. Link alternate accounts to the same person.
+            Ask another admin to verify your own identity. Never verify a bot or shared account.
           </p>
         </div>
       </div>
 
-      <div className="mt-6 rounded-lg border border-border bg-surface-1">
+      <div className="mt-6 overflow-x-auto rounded-lg border border-border bg-surface-1">
         <table className="w-full">
           <thead>
             <tr className="border-b border-border text-left">
@@ -127,6 +133,9 @@ export default function UsersPage() {
                 Role
               </th>
               <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-text-muted">
+                Review identity
+              </th>
+              <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-text-muted">
                 Last Login
               </th>
               <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-text-muted">
@@ -137,13 +146,13 @@ export default function UsersPage() {
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan={5} className="px-4 py-8 text-center text-sm text-text-muted">
+                <td colSpan={6} className="px-4 py-8 text-center text-sm text-text-muted">
                   Loading...
                 </td>
               </tr>
             ) : users.length === 0 ? (
               <tr>
-                <td colSpan={5} className="px-4 py-8 text-center text-sm text-text-muted">
+                <td colSpan={6} className="px-4 py-8 text-center text-sm text-text-muted">
                   No users found
                 </td>
               </tr>
@@ -173,6 +182,26 @@ export default function UsersPage() {
                           <option value="reviewer">Reviewer</option>
                           <option value="admin">Admin</option>
                         </select>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-xs text-text-secondary">
+                      {u.person_id ? (
+                        <span>Verified{users.some(m => m.id !== u.id && m.person_id === u.person_id) && ' · linked accounts'}</span>
+                      ) : isCurrentUser ? 'Ask another admin to verify' : (
+                        <form className="flex items-center gap-2" onSubmit={event => {
+                          event.preventDefault();
+                          void verifyIdentity(u, String(new FormData(event.currentTarget).get('identity') ?? ''));
+                        }}>
+                          <select name="identity" required defaultValue="" aria-label={`Review identity for ${u.email}`}
+                            className="max-w-48 rounded border border-border bg-surface-0 p-1">
+                            <option value="">Unverified</option>
+                            <option value="distinct">Distinct human</option>
+                            {users.filter(m => m.person_id).map(m => (
+                              <option key={m.id} value={m.id}>Same person as {m.email}</option>
+                            ))}
+                          </select>
+                          <button type="submit" disabled={!!updatingId} className="text-accent-blue hover:underline disabled:opacity-50">Verify</button>
+                        </form>
                       )}
                     </td>
                     <td className="px-4 py-3 text-sm text-text-muted font-mono">

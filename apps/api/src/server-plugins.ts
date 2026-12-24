@@ -79,8 +79,8 @@ export async function registerPlugins(app: FastifyInstance) {
 
   // API v1 routes — auth and tenant middleware scoped to /api/v1
   await app.register(async (api) => {
-    await api.register(authRoutes);
     await api.register(authPlugin);
+    await api.register(authRoutes);
     await api.register(rateLimitPlugin);
     await api.register(tenantPlugin);
 

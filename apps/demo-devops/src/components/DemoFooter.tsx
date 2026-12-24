@@ -2,7 +2,7 @@ export function DemoFooter() {
   return (
     <footer className="border-t border-[#2A2A2E] px-6 py-3 flex items-center justify-between">
       <div className="text-sm text-[#71717A]">
-        This demo uses <span className="text-[#A1A1AA]">real SidClaw governance</span> — policy evaluation, approvals, and traces are authentic.
+        Policy decisions, approvals and traces are simulated.
         Infrastructure data is simulated.
       </div>
       <div className="flex items-center gap-4">

@@ -11,12 +11,13 @@ export class PolicyService {
     this.webhookService = new WebhookService(prisma);
   }
 
-  async create(data: PolicyRuleCreateInput, tenantId?: string) {
+  async create(data: PolicyRuleCreateInput, tenantId?: string, authorId?: string) {
     return this.prisma.policyRule.create({
       data: {
         tenant_id: tenantId ?? '',  // Set by tenant-scoped extension
         ...data,
         conditions: data.conditions != null ? data.conditions as unknown as Prisma.InputJsonValue : Prisma.JsonNull,
+        author_user_id: authorId ?? null,
         policy_version: 1,
         is_active: true,
       },
@@ -71,7 +72,7 @@ export class PolicyService {
     return policy;
   }
 
-  async update(policyId: string, data: PolicyRuleUpdateInput, modifiedBy: string) {
+  async update(policyId: string, data: PolicyRuleUpdateInput, modifiedBy: string, authorId?: string) {
     const existing = await this.getById(policyId);
     const changeSummary = this.generateChangeSummary(existing, data);
 
@@ -102,6 +103,7 @@ export class PolicyService {
         where: { id: policyId },
         data: {
           ...dataWithoutConditions,
+          author_user_id: authorId ?? null,
           ...(dataConditions !== undefined ? {
             conditions: dataConditions != null ? dataConditions as unknown as Prisma.InputJsonValue : Prisma.JsonNull,
           } : {}),

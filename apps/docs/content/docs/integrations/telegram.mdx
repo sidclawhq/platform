@@ -1,23 +1,13 @@
 ---
 title: Telegram
-description: Receive approval requests as Telegram messages with inline keyboard buttons. Approve or deny agent actions directly from Telegram.
+description: Receive approval notifications in Telegram and review live requests in the SidClaw dashboard.
 ---
 
 # Telegram Integration
 
-SidClaw sends approval requests to your Telegram group or chat as HTML-formatted messages with inline keyboard buttons. Reviewers can approve or deny directly from Telegram without opening the dashboard.
+When a policy requires approval, SidClaw sends a notification to your configured channel. Open **Approvals** in the dashboard to see the current state. Sign in as an independent reviewer or admin to approve. A chat account, channel membership or an old message button cannot decide a live request.
 
-When an agent triggers `approval_required`, a message appears in your configured chat with the agent name, operation, risk level, and policy rationale. After a reviewer taps Approve or Deny, the buttons are removed and a confirmation reply is posted.
-
-## How it works
-
-1. An AI agent calls `POST /api/v1/evaluate` via the SDK
-2. The policy engine returns `approval_required`
-3. SidClaw sends an HTML message to your Telegram chat via the Bot API with inline keyboard buttons
-4. A reviewer taps **Approve** or **Deny** directly in Telegram
-5. Telegram sends a callback query to SidClaw's webhook endpoint
-6. SidClaw processes the decision, removes the inline keyboard buttons from the original message, and posts a reply with the result
-7. The agent receives the approval decision and proceeds (or halts)
+[Set up independent review](/docs/concepts/approval#separation-of-duties) before enabling live approvals.
 
 ## Setup
 
@@ -55,10 +45,8 @@ In the SidClaw dashboard, go to **Settings > Integrations** and fill in:
 |---|---|
 | **Bot Token** | The token from BotFather (step 1) — **required** |
 | **Chat ID** | The group chat ID from step 3 (e.g., `-100123456789`) — **required** |
-| **Webhook Secret** | A secret string for verifying incoming callbacks — **required** for interactive buttons |
+| **Webhook Secret** | For validating incoming callbacks. It does not grant decision authority. |
 | **Enabled** | Check the box |
-
-All three fields (Bot Token, Chat ID, and Webhook Secret) must be configured for interactive Approve/Deny buttons to work. If any field is missing, button clicks will be rejected with a 403 error (fail-closed). The Webhook Secret is passed as `secret_token` to Telegram's `setWebhook` API and verified via the `X-Telegram-Bot-Api-Secret-Token` header on every incoming callback.
 
 Click **Save**. SidClaw automatically registers the webhook URL (and secret token) with Telegram when you save a new bot token, so there is no manual webhook setup required.
 
@@ -83,39 +71,11 @@ Approval notifications are sent as HTML-formatted messages containing:
 - **Risk level**: Color-coded indicator with label (Low/Medium/High/Critical)
 - **Data classification**: The classification level of the data involved
 - **Policy rationale**: Why the action was flagged (truncated to 500 characters, in italics)
-- **Inline keyboard**: Three buttons — Approve, Deny, and a Dashboard link
-
-## Post-decision updates
-
-After a reviewer taps Approve or Deny:
-
-1. SidClaw removes the inline keyboard buttons from the original message (via `editMessageReplyMarkup`)
-2. SidClaw posts a reply to the original message with the decision result (e.g., "Approved by Alice")
-3. Telegram shows a brief toast confirmation via `answerCallbackQuery`
-
-This approach keeps the original context visible while clearly showing the decision and who made it.
-
-## Security
-
-### Chat ID verification
-
-SidClaw verifies that incoming callback queries originate from the configured chat. If a callback comes from a different chat ID than the one stored in your tenant settings, it is rejected. This prevents users in other groups from making decisions on your approvals.
-
-### Separation of duties
-
-SidClaw enforces separation of duties. If the Telegram user who taps Approve is flagged as the same identity that owns the agent, the action is rejected and a toast message explains the violation.
-
-### Conflict handling
-
-If a reviewer taps a button on an approval that has already been decided or has expired, SidClaw responds with an appropriate toast message:
-
-- **Already decided**: "Already decided"
-- **Expired**: "Expired"
-- **Separation of duties**: "Separation of duties violation"
+- **Dashboard link** for signed-in review
 
 ## Test notifications
 
-Click **Test** in **Settings > Integrations** to send a test notification. Test messages are clearly labeled — they show "Test Notification" and confirm the integration is working, with only a Dashboard link button (no fake Approve/Deny buttons).
+Click **Test** in **Settings → Integrations** to check notification delivery. A test notification creates no decision.
 
 ## Error handling
 
@@ -123,7 +83,7 @@ The Telegram integration is fire-and-forget — failures never block the primary
 
 - The error is logged server-side
 - The approval request is still created normally
-- Reviewers can still approve/deny via the dashboard or other channels (Slack, email)
+- If delivery fails, check the approval queue in the dashboard.
 
 ## Troubleshooting
 
@@ -133,12 +93,6 @@ The Telegram integration is fire-and-forget — failures never block the primary
 - Confirm the chat ID is correct and the bot is a member of the group
 - Check that the integration is enabled in Settings > Integrations
 - Try saving the bot token again to re-trigger webhook registration
-
-### Buttons are not responding
-
-- Ensure your API server is publicly accessible — Telegram needs to reach the webhook URL
-- If self-hosting, verify HTTPS is configured (Telegram requires TLS for webhooks)
-- Check the API logs for callback processing errors
 
 ### Webhook registration failed
 

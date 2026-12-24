@@ -19,7 +19,7 @@ export async function policyRoutes(app: FastifyInstance) {
     });
     await checkPlanLimit(prisma, request.tenantId!, 'max_policies_per_agent', policyCount);
     const policyService = new PolicyService(request.tenantPrisma! as unknown as PrismaClient);
-    const policy = await policyService.create(body);
+    const policy = await policyService.create(body, request.tenantId, request.userId);
     return reply.status(201).send({ data: policy });
   });
 
@@ -69,7 +69,7 @@ export async function policyRoutes(app: FastifyInstance) {
     // TODO(P3.4): Use authenticated user name
     const modifiedBy = 'Dashboard User';
     const policyService = new PolicyService(request.tenantPrisma! as unknown as PrismaClient);
-    const updated = await policyService.update(id, body, modifiedBy);
+    const updated = await policyService.update(id, body, request.userId ?? modifiedBy, request.userId);
     return reply.status(200).send({ data: updated });
   });
 

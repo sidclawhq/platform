@@ -56,13 +56,24 @@ This context appears on the approval card, giving the reviewer the information t
 
 ## Separation of Duties
 
-SidClaw enforces separation of duties: **an agent's owner cannot approve their own agent's requests**. This prevents the person who deployed the agent from rubber-stamping its actions.
+Every live `approval_required` action needs an independent human reviewer or admin in the same workspace. The owner, registrant, effective policy author and human initiator cannot approve it, including through another account. A solo workspace can inspect a request and let it expire. An authorized reviewer or admin can deny it. Explicit `allow` and `deny` rules still apply.
 
-The separation of duties check compares the approver's identity against the agent's `owner_name`. If they match, the approval is rejected with a `fail` check. The check result is recorded in the approval record:
+1. In **Settings → Users**, have an admin verify each human against organizational records. Link alternate accounts to the same person. Another admin must verify your account. Never attest a shared account or bot.
+2. In **Agents**, confirm the accountable workspace member and check reviewer availability. For an older agent, use **Confirm or change owner**. Review and save the applicable policy as its accountable author.
+3. Ask a separate verified reviewer or admin to sign in to **Approvals**. Review the operation, resource, policy and context. Choose **Approve** or **Deny** and optionally leave a note.
+4. If identity evidence is incomplete or the owner or policy changed, resolve the issue and evaluate the action again. A new assignment does not validate a previous request.
 
-- `pass` — The approver is different from the agent owner
-- `fail` — The approver is the agent owner (approval blocked)
-- `not_applicable` — Separation of duties is not enforced for this action
+Slack, Microsoft Teams, Telegram and GitHub provide notifications. Open the SidClaw dashboard and sign in to decide. Chat buttons, API keys and display names cannot authorize a live decision.
+
+The decision records the signed-in reviewer and the original owner. A historical `not_applicable` entry does not prove independence. Keep legacy decisions separate from current approvals. Only an isolated simulation permits solo confirmation.
+
+### Who verifies people?
+
+Workspace administrators are trusted to provision accounts and establish who controls each one. Use at least two different administrators so each can verify the other. Check identity against an authoritative organizational directory and an independent contact channel. A matching name or email alone is insufficient.
+
+In **Settings → Users**, choose **Distinct human** only for a person's first verified account. Choose **Same person as** for another sign-in belonging to that person. Verify the owner, registrant, policy author, human initiator when present, and reviewer. If an assignment is wrong or uncertain, hold the action and resolve the identity record before trying again. An admin's attestation depends on the accuracy of those checks.
+
+When an agent uses an API key, SidClaw knows the calling credential. It cannot infer the individual behind a shared credential. Use a human session for user-initiated actions that require an accountable initiator. Keep execution credentials and tools under the control of a trusted executor that performs only the recorded action after a successful claim.
 
 ## Approval Lifecycle
 
@@ -74,7 +85,7 @@ The approval has been created and is waiting for a reviewer. The SDK is polling 
 
 ### Approved
 
-A reviewer approved the action. The SDK detects the approval and executes the wrapped function. The approval record stores who approved it (`approver_name`), when (`decided_at`), and any notes (`decision_note`).
+A reviewer approved the action. The SDK claims the approved action once before executing the wrapped function. The approval record stores who approved it (`approver_name`), when (`decided_at`), and any notes (`decision_note`).
 
 ### Denied
 
@@ -114,9 +125,9 @@ The full flow when an action requires approval:
 1. SDK calls `POST /api/v1/evaluate` with the action details
 2. Policy Engine returns `approval_required` with an `approval_request_id`
 3. SDK begins polling `GET /api/v1/approvals/{id}/status` at the configured interval
-4. A reviewer approves or denies in the dashboard (or via API)
+4. An eligible reviewer decides in a signed-in session.
 5. SDK detects the decision:
-   - **Approved** — Executes the wrapped function, calls `POST /api/v1/traces/{id}/outcome` with the result
+   - **Approved** — The SDK claims the recorded action once before execution. Stop if the claim fails or its result is uncertain.
    - **Denied** — Throws `ActionDeniedError` with the reviewer's `decision_note`
    - **Expired** — Throws `ApprovalExpiredError`
 6. If the SDK's client-side timeout is reached before a decision, it throws `ApprovalTimeoutError`

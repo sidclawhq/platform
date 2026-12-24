@@ -23,6 +23,8 @@ Read-only access. Viewers can see agents, policies, traces, and approvals but ca
 
 ## Permission Matrix
 
+Approval permissions depend on the individual request. Even administrators must meet the [independent review requirements](/docs/concepts/approval#separation-of-duties). Administrators verify other people in **Settings → Users**. Only a different administrator can verify your account.
+
 The following table shows which API operations are accessible to each role. Dashboard pages enforce the same permissions through the API.
 
 | Operation | Admin | Reviewer | Viewer |
@@ -66,20 +68,16 @@ The following table shows which API operations are accessible to each role. Dash
 
 ## How Roles Are Assigned
 
-Roles can be assigned in two ways:
-
-**Manual assignment** — An admin assigns a role to a user in the dashboard under **Settings > Users**. This is the default for tenants without SSO.
-
-**IdP claim mapping** — When [SSO](/docs/enterprise/sso) is configured, roles are mapped from a claim in the OIDC token. The claim name defaults to `sidclaw_role` and can be customized. Users without the claim default to the **viewer** role.
+An administrator manages workspace roles under **Settings > Users**. The API checks the current membership for each authenticated session request. [OIDC sign-in](/docs/enterprise/sso) requires a pre-provisioned membership and preserves its role. Confirm the workspace and role before enabling access.
 
 ## API Key Auth vs. Session Auth
 
 RBAC applies to session-authenticated users (dashboard users). API keys use a separate scope-based authorization model:
 
 - **Session auth (dashboard):** Role is checked on every request. The `requireRole()` middleware returns `403 Forbidden` if the user's role is insufficient.
-- **API key auth (SDK calls):** Scopes on the API key determine access. Role checks are skipped. See [API Key Management](/docs/enterprise/api-keys) for available scopes.
+- **API key auth (SDK calls):** Scopes on the API key determine access. Each operation must be classified for key access. Unclassified operations are denied. See [API Key Management](/docs/enterprise/api-keys) for available scopes.
 
-This means an API key with the `evaluate` scope can call `POST /api/v1/evaluate` regardless of RBAC roles. The two authorization models are independent.
+This means an API key with the `evaluate` scope can call `POST /api/v1/evaluate` regardless of RBAC roles. API keys cannot attest identities or approve or deny requests, even with wildcard scope.
 
 ## Error Responses
 

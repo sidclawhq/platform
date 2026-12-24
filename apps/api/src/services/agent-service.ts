@@ -29,14 +29,24 @@ export class AgentService {
     this.webhookService = new WebhookService(prisma);
   }
 
-  async create(data: AgentCreateInput, tenantId?: string) {
+  private async owner(id: string, actor: string | undefined) {
+    if (!actor) throw new ValidationError('A signed-in administrator must verify the owner');
+    const owner = await this.prisma.user.findFirst({ where: { id }, select: { id: true, name: true } });
+    if (!owner) throw new ValidationError('Select a workspace member');
+    return { owner_user_id: id, owner_name: owner.name, owner_linked_by: actor, owner_linked_at: new Date() };
+  }
+
+  async create(data: AgentCreateInput, tenantId?: string, actor?: string) {
     // Strip credential_config — not in Prisma schema yet
     const { credential_config, metadata, authorized_integrations, ...rest } = data as AgentCreateInput & { credential_config?: unknown };
 
+    const owner = data.owner_user_id ? await this.owner(data.owner_user_id, actor) : {};
     return this.prisma.agent.create({
       data: {
         tenant_id: tenantId ?? '',  // Set by tenant-scoped extension
         ...rest,
+        ...owner,
+        registrant_user_id: actor ?? null,
         authorized_integrations: authorized_integrations as Prisma.InputJsonValue,
         metadata: metadata === null ? undefined : (metadata as Prisma.InputJsonValue),
         lifecycle_state: 'active', // enforced, not settable
@@ -136,9 +146,21 @@ export class AgentService {
       deny: policyCounts.find(p => p.policy_effect === 'deny')?._count ?? 0,
     };
 
+    const members = await this.prisma.user.findMany({
+      where: { tenant_id: agent.tenant_id, person_id: { not: null } },
+      select: { id: true, role: true, person_id: true },
+    });
+    const owner = members.find(u => u.id === agent.owner_user_id);
+    const registrant = members.find(u => u.id === agent.registrant_user_id);
+    const candidates = members.filter(u => ['admin', 'reviewer'].includes(u.role)
+      && u.person_id !== owner?.person_id && u.person_id !== registrant?.person_id);
     return {
       data: {
         ...agent,
+        approval_readiness: {
+          owner_linked: Boolean(owner),
+          eligible_reviewers: owner && registrant ? new Set(candidates.map(u => u.person_id)).size : 0,
+        },
         stats: {
           policy_count: policyCount,
           pending_approvals: pendingApprovals,
@@ -161,11 +183,18 @@ export class AgentService {
     };
   }
 
-  async update(agentId: string, data: Partial<AgentUpdateInput>) {
-    await this.getById(agentId); // throws NotFoundError
+  async update(agentId: string, data: Partial<AgentUpdateInput>, actor?: string) {
+    const existing = await this.getById(agentId); // throws NotFoundError
     // Do not allow updating lifecycle_state via PATCH — use lifecycle endpoints
     // Also strip credential_config — not in Prisma schema yet
     const { lifecycle_state, credential_config, id, tenant_id, ...updateData } = data as Record<string, unknown>;
+    if (data.owner_user_id) {
+      Object.assign(updateData, await this.owner(data.owner_user_id, actor), {
+        registrant_user_id: existing.registrant_user_id ?? actor,
+      });
+    } else if (data.owner_user_id !== undefined || (data.owner_name && data.owner_name !== existing.owner_name)) {
+      throw new ValidationError('Select a workspace owner by ID');
+    }
     return this.prisma.agent.update({
       where: { id: agentId },
       data: updateData,

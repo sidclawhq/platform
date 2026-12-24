@@ -4,6 +4,8 @@ import {
   destroyTestServer,
   cleanDatabase,
   seedTestData,
+  reviewHeaders,
+  prepareReview,
 } from '../../test-utils/test-server.js';
 import type { FastifyInstance } from 'fastify';
 import type { PrismaClient } from '../../generated/prisma/index.js';
@@ -25,6 +27,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await cleanDatabase(prisma);
   testData = await seedTestData(prisma);
+  await prepareReview(prisma, testData);
 });
 
 // Helper: create a policy with a given effect
@@ -39,6 +42,7 @@ async function createPolicy(effect: 'allow' | 'approval_required' | 'deny') {
       operation: 'read',
       resource_scope: '*',
       data_classification: 'internal',
+      author_user_id: testData.user.id,
       policy_effect: effect,
       rationale: `${effect} by test policy`,
       priority: 100,
@@ -227,7 +231,7 @@ describe('Integrity Hashes', () => {
     const approveResponse = await app.inject({
       method: 'POST',
       url: `/api/v1/approvals/${result.approval_request_id}/approve`,
-      headers: { authorization: `Bearer ${testData.rawApiKey}` },
+      headers: await reviewHeaders(prisma, testData.tenant.id, 'External Reviewer'),
       payload: {
         approver_name: 'External Reviewer',
         decision_note: 'Looks good',

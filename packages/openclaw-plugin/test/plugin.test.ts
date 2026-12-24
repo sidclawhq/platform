@@ -15,6 +15,7 @@ function mockClient(opts: { decision?: string; approvalRequestId?: string | null
       reason: 'ok',
       policy_rule_id: 'pol-1',
     })),
+    waitForApproval: vi.fn(),
     recordOutcome: vi.fn(async () => undefined),
     recordTelemetry: vi.fn(async () => undefined),
   } as any;
@@ -367,8 +368,11 @@ describe('createSidClawPlugin', () => {
     ).resolves.toBeUndefined();
   });
 
-  it('returns requireApproval shape from before_tool_call on approval_required', async () => {
+  it('releases approval_required only after a matched execution claim', async () => {
     const client = mockClient({ decision: 'approval_required', approvalRequestId: 'appr-123' });
+    client.waitForApproval.mockResolvedValue({
+      id: 'appr-123', status: 'approved', trace_id: 'trace-send_email', claimed: true,
+    });
     const plugin = createSidClawPlugin({
       client,
       approvalDashboardUrl: 'https://app.sidclaw.com',
@@ -377,13 +381,10 @@ describe('createSidClawPlugin', () => {
       tool_name: 'send_email',
       tool_call_id: 't-appr',
     });
-    expect(result).toEqual({
-      requireApproval: {
-        reason: 'ok',
-        url: 'https://app.sidclaw.com/dashboard/approvals/appr-123',
-        approval_request_id: 'appr-123',
-      },
+    expect(client.waitForApproval).toHaveBeenCalledWith('appr-123', {
+      traceId: 'trace-send_email', timeout: 300_000,
     });
+    expect(result).toBeUndefined();
   });
 });
 
@@ -468,8 +469,11 @@ describe('createSidClawOpenClawPluginEntry', () => {
     expect(result).toEqual({ block: true, blockReason: expect.any(String) });
   });
 
-  it('before_tool_call: returns requireApproval shape on approval_required', async () => {
+  it('before_tool_call: blocks denied approval without prompting the host', async () => {
     const client = mockClient({ decision: 'approval_required', approvalRequestId: 'appr-1' });
+    client.waitForApproval.mockResolvedValue({
+      id: 'appr-1', status: 'denied', trace_id: 'trace-send_email', claimed: false,
+    });
     const entry = createSidClawOpenClawPluginEntry({
       client,
       approvalDashboardUrl: 'https://app.sidclaw.com',
@@ -483,13 +487,12 @@ describe('createSidClawOpenClawPluginEntry', () => {
       { toolName: 'send_email', sessionId: 'sess-1' },
     )) as any;
 
+    expect(client.waitForApproval).toHaveBeenCalledWith('appr-1', {
+      traceId: 'trace-send_email', timeout: 300_000,
+    });
     expect(result).toEqual({
-      requireApproval: expect.objectContaining({
-        title: 'SidClaw approval required',
-        description: expect.stringContaining('https://app.sidclaw.com/dashboard/approvals/appr-1'),
-        severity: 'warning',
-        pluginId: PLUGIN_ID,
-      }),
+      block: true,
+      blockReason: expect.stringContaining('/dashboard/approvals/appr-1'),
     });
   });
 

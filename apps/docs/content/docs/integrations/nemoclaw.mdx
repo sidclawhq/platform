@@ -205,7 +205,7 @@ Agent (inside NemoClaw sandbox)
 3. The policy engine evaluates the action against your rules (priority-ordered, first-match-wins).
 4. If **allowed**, the original tool executes and the outcome is recorded.
 5. If **denied**, the tool is blocked and the denial is recorded.
-6. If **approval required**, the middleware waits for a human decision (via dashboard, Slack, Teams, or Telegram).
+6. If **approval required**, the middleware waits for a human decision (via the signed-in dashboard).
 7. Every step is recorded as a hash-chained audit event — tamper-evident and exportable.
 
 ## Error handling

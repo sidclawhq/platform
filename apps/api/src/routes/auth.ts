@@ -2,8 +2,8 @@ import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
 import * as cookie from 'cookie';
 import { prisma } from '../db/client.js';
-import { SessionManager } from '../auth/session.js';
-import { ConflictError, UnauthorizedError, ValidationError } from '../errors.js';
+import { SessionManager, SESSION_TTL_SECONDS } from '../auth/session.js';
+import { UnauthorizedError, ValidationError } from '../errors.js';
 import { z } from 'zod';
 import { EmailPasswordProvider } from '../auth/providers/email-password.js';
 import { GitHubProvider } from '../auth/providers/github.js';
@@ -23,7 +23,7 @@ const dashboardUrl = process.env['DASHBOARD_URL'] ?? 'http://localhost:3000';
  */
 function sanitizeRedirectUri(uri: string | undefined): string {
   const fallback = '/dashboard';
-  if (!uri) return fallback;
+  if (typeof uri !== 'string') return fallback;
   // Strip tab, newline, carriage return — WHATWG URL spec strips these during parsing,
   // so /\t/evil.com would be parsed as //evil.com by browsers
   const cleaned = uri.replace(/[\t\n\r]/g, '');
@@ -39,7 +39,14 @@ const OAUTH_COOKIE = 'oauth_state';
 const ONBOARDING_COOKIE = 'onboarding_key';
 const PENDING_TTL_SECONDS = 300;
 
+function callbackUrl(configured: string, request: FastifyRequest): URL {
+  const callback = new URL(configured);
+  callback.search = new URL(request.url, callback).search;
+  return callback;
+}
+
 interface PendingAuth {
+  provider: 'oidc' | 'github' | 'google';
   state: string;
   codeVerifier: string;
   redirectUri: string;
@@ -49,10 +56,10 @@ function rememberAuth(reply: FastifyReply, pending: PendingAuth) {
   reply.header('set-cookie', sealedCookie(OAUTH_COOKIE, { ...pending }, PENDING_TTL_SECONDS));
 }
 
-function takePendingAuth(request: FastifyRequest, reply: FastifyReply, state: string): PendingAuth | null {
+function takePendingAuth(request: FastifyRequest, reply: FastifyReply, state: string, provider: PendingAuth['provider']): PendingAuth | null {
   const pending = readSealedCookie<PendingAuth>(OAUTH_COOKIE, request.headers.cookie);
   reply.header('set-cookie', clearedCookie(OAUTH_COOKIE));
-  return pending?.state === state ? pending : null;
+  return pending?.state === state && pending.provider === provider ? pending : null;
 }
 
 function rememberOnboardingKey(reply: FastifyReply, sessionId: string, key: string) {
@@ -62,23 +69,22 @@ function rememberOnboardingKey(reply: FastifyReply, sessionId: string, key: stri
 function setSessionCookies(reply: FastifyReply, sessionId: string, csrfToken: string) {
   const isProduction = process.env['NODE_ENV'] === 'production';
   const cookieDomain = process.env['COOKIE_DOMAIN'] ?? (isProduction ? '.sidclaw.com' : undefined);
-  const secureCookies = process.env['SECURE_COOKIES'] !== 'false' && isProduction;
 
   const sessionCookie = cookie.serialize('session', sessionId, {
     httpOnly: true,
-    secure: secureCookies,
+    secure: isProduction,
     sameSite: 'lax',
     path: '/',
-    maxAge: parseInt(process.env['SESSION_TTL_SECONDS'] ?? '28800'),
+    maxAge: SESSION_TTL_SECONDS,
     domain: cookieDomain,
   });
 
   const csrfCookie = cookie.serialize('csrf_token', csrfToken, {
     httpOnly: false, // JS must read this
-    secure: secureCookies,
+    secure: isProduction,
     sameSite: 'lax',
     path: '/',
-    maxAge: parseInt(process.env['SESSION_TTL_SECONDS'] ?? '28800'),
+    maxAge: SESSION_TTL_SECONDS,
     domain: cookieDomain,
   });
 
@@ -132,7 +138,7 @@ export async function authRoutes(app: FastifyInstance) {
     const { state, codeVerifier, codeChallenge } = await generateAuthParams();
 
     // Store state for callback validation (5 minutes TTL)
-    rememberAuth(reply, { state, codeVerifier, redirectUri });
+    rememberAuth(reply, { provider: 'oidc', state, codeVerifier, redirectUri });
 
     const oidcRedirectUri = process.env['OIDC_REDIRECT_URI']!;
 
@@ -155,7 +161,7 @@ export async function authRoutes(app: FastifyInstance) {
     const query = request.query as { code?: string; state?: string; error?: string };
 
     if (query.error) {
-      request.log.warn({ error: query.error }, 'OIDC callback error');
+      request.log.warn('OIDC callback error');
       return reply.redirect(`${dashboardUrl}/login?error=auth_failed`);
     }
 
@@ -163,70 +169,50 @@ export async function authRoutes(app: FastifyInstance) {
       return reply.redirect(`${dashboardUrl}/login?error=invalid_callback`);
     }
 
-    const pending = takePendingAuth(request, reply, query.state);
+    const pending = takePendingAuth(request, reply, query.state, 'oidc');
     if (!pending) {
       return reply.redirect(`${dashboardUrl}/login?error=invalid_state`);
     }
 
-    const { getOIDCConfig } = await import('../auth/oidc.js');
-    const oidcClient = await import('openid-client');
-    const config = await getOIDCConfig();
+    try {
+      const { getOIDCConfig } = await import('../auth/oidc.js');
+      const oidcClient = await import('openid-client');
+      const config = await getOIDCConfig();
+      const url = callbackUrl(process.env['OIDC_REDIRECT_URI']!, request);
+      const tokens = await oidcClient.authorizationCodeGrant(config, url, {
+        pkceCodeVerifier: pending.codeVerifier,
+        expectedState: query.state,
+        idTokenExpected: true,
+      });
+      const claims = tokens.claims();
+      if (!claims || claims.email_verified !== true || typeof claims.email !== 'string' ||
+          !claims.email.trim() || typeof claims.sub !== 'string' || !claims.sub.trim() ||
+          !claims.iss || claims.iss !== config.serverMetadata().issuer) {
+        return reply.redirect(`${dashboardUrl}/login?error=auth_failed`);
+      }
 
-    const oidcRedirectUri = process.env['OIDC_REDIRECT_URI']!;
+      // Only pre-provisioned memberships can use SSO. Subjects are issuer-local.
+      const user = await prisma.user.findUnique({
+        where: {
+          email: claims.email.trim().toLowerCase(),
+          auth_provider: 'oidc',
+          auth_provider_id: JSON.stringify([claims.iss, claims.sub]),
+        },
+        select: { id: true, tenant_id: true },
+      });
+      if (!user) return reply.redirect(`${dashboardUrl}/login?error=auth_failed`);
 
-    // Exchange code for tokens
-    const tokens = await oidcClient.authorizationCodeGrant(config, new URL(request.url, `http://${request.hostname}`), {
-      pkceCodeVerifier: pending.codeVerifier,
-      expectedState: query.state,
-    });
-
-    const claims = tokens.claims();
-    if (!claims) {
-      return reply.redirect(`${dashboardUrl}/login?error=no_claims`);
+      await prisma.user.update({
+        where: { id: user.id, tenant_id: user.tenant_id },
+        data: { last_login_at: new Date() },
+      });
+      const sessionId = await sessionManager.create(user.id, user.tenant_id);
+      setSessionCookies(reply, sessionId, randomUUID());
+      return reply.redirect(`${dashboardUrl}${pending.redirectUri}`);
+    } catch {
+      request.log.warn('OIDC sign-in failed');
+      return reply.redirect(`${dashboardUrl}/login?error=auth_failed`);
     }
-
-    const email = claims.email as string | undefined;
-    const name = (claims.name as string | undefined) ?? email ?? 'Unknown';
-
-    if (!email) {
-      return reply.redirect(`${dashboardUrl}/login?error=no_email`);
-    }
-
-    // Use the default tenant (single-tenant for now)
-    const tenant = await prisma.tenant.findFirst();
-    if (!tenant) {
-      return reply.redirect(`${dashboardUrl}/login?error=no_tenant`);
-    }
-
-    // Find or create user
-    const userCount = await prisma.user.count({ where: { tenant_id: tenant.id } });
-    const existingUser = await prisma.user.findUnique({
-      where: { email },
-    });
-
-    const user = existingUser ?? await prisma.user.create({
-      data: {
-        tenant_id: tenant.id,
-        email,
-        name,
-        role: userCount === 0 ? 'admin' : 'viewer',
-        auth_provider: 'oidc',
-        auth_provider_id: claims.sub as string,
-      },
-    });
-
-    // Update last login
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { last_login_at: new Date() },
-    });
-
-    // Create session
-    const sessionId = await sessionManager.create(user.id, tenant.id);
-    const csrfToken = randomUUID();
-
-    setSessionCookies(reply, sessionId, csrfToken);
-    return reply.redirect(`${dashboardUrl}${pending.redirectUri}`);
   });
 
   // ── POST /auth/signup ────────────────────────────────────────────────────
@@ -287,12 +273,8 @@ export async function authRoutes(app: FastifyInstance) {
       include: { tenant: true },
     });
 
-    if (!user || !user.password_hash) {
+    if (!user || !user.password_hash || user.auth_provider !== 'email') {
       throw new UnauthorizedError('Invalid email or password');
-    }
-
-    if (user.auth_provider !== 'email') {
-      throw new ConflictError(`Account exists with different provider: ${user.auth_provider}`);
     }
 
     const valid = await emailPassword.verifyPassword(body.password, user.password_hash);
@@ -344,7 +326,7 @@ export async function authRoutes(app: FastifyInstance) {
     const state = randomUUID();
     const github = new GitHubProvider(githubClientId, githubClientSecret, githubRedirectUri);
 
-    rememberAuth(reply, { state, codeVerifier: redirectUri, redirectUri });
+    rememberAuth(reply, { provider: 'github', state, codeVerifier: redirectUri, redirectUri });
 
     return reply.redirect(github.getAuthorizationUrl(state));
   });
@@ -356,7 +338,7 @@ export async function authRoutes(app: FastifyInstance) {
     const query = request.query as { code?: string; state?: string; error?: string };
 
     if (query.error) {
-      request.log.warn({ error: query.error }, 'GitHub callback error');
+      request.log.warn('GitHub callback error');
       return reply.redirect(`${dashboardUrl}/login?error=auth_failed`);
     }
 
@@ -364,7 +346,7 @@ export async function authRoutes(app: FastifyInstance) {
       return reply.redirect(`${dashboardUrl}/login?error=invalid_callback`);
     }
 
-    const pending = takePendingAuth(request, reply, query.state);
+    const pending = takePendingAuth(request, reply, query.state, 'github');
     if (!pending) {
       return reply.redirect(`${dashboardUrl}/login?error=invalid_state`);
     }
@@ -385,7 +367,7 @@ export async function authRoutes(app: FastifyInstance) {
       });
 
       if (existingUser) {
-        if (existingUser.auth_provider !== 'github') {
+        if (existingUser.auth_provider !== 'github' || existingUser.auth_provider_id !== githubUser.id) {
           return reply.redirect(`${dashboardUrl}/login?error=provider_mismatch`);
         }
 
@@ -415,8 +397,8 @@ export async function authRoutes(app: FastifyInstance) {
       rememberOnboardingKey(reply, sessionId, result.apiKey);
 
       return reply.redirect(`${dashboardUrl}/dashboard?onboarding=true`);
-    } catch (err) {
-      request.log.error({ err }, 'GitHub OAuth error');
+    } catch {
+      request.log.error('GitHub OAuth error');
       return reply.redirect(`${dashboardUrl}/login?error=auth_failed`);
     }
   });
@@ -440,7 +422,7 @@ export async function authRoutes(app: FastifyInstance) {
     const state = randomUUID();
     const codeVerifier = randomPKCECodeVerifier();
 
-    rememberAuth(reply, { state, codeVerifier, redirectUri });
+    rememberAuth(reply, { provider: 'google', state, codeVerifier, redirectUri });
 
     const authUrl = await google.getAuthorizationUrl(state, codeVerifier);
     return reply.redirect(authUrl);
@@ -453,7 +435,7 @@ export async function authRoutes(app: FastifyInstance) {
     const query = request.query as { code?: string; state?: string; error?: string };
 
     if (query.error) {
-      request.log.warn({ error: query.error }, 'Google callback error');
+      request.log.warn('Google callback error');
       return reply.redirect(`${dashboardUrl}/login?error=auth_failed`);
     }
 
@@ -461,7 +443,7 @@ export async function authRoutes(app: FastifyInstance) {
       return reply.redirect(`${dashboardUrl}/login?error=invalid_callback`);
     }
 
-    const pending = takePendingAuth(request, reply, query.state);
+    const pending = takePendingAuth(request, reply, query.state, 'google');
     if (!pending) {
       return reply.redirect(`${dashboardUrl}/login?error=invalid_state`);
     }
@@ -473,8 +455,7 @@ export async function authRoutes(app: FastifyInstance) {
     const google = new GoogleProvider(googleClientId, googleClientSecret, googleRedirectUri);
 
     try {
-      const proto = (request.headers['x-forwarded-proto'] as string) ?? (process.env['NODE_ENV'] === 'production' ? 'https' : 'http');
-      const requestUrl = new URL(request.url, `${proto}://${request.hostname}`);
+      const requestUrl = callbackUrl(googleRedirectUri, request);
       const googleUser = await google.exchangeCode(
         query.code,
         query.state,
@@ -488,7 +469,7 @@ export async function authRoutes(app: FastifyInstance) {
       });
 
       if (existingUser) {
-        if (existingUser.auth_provider !== 'google') {
+        if (existingUser.auth_provider !== 'google' || existingUser.auth_provider_id !== googleUser.sub) {
           return reply.redirect(`${dashboardUrl}/login?error=provider_mismatch`);
         }
 
@@ -518,8 +499,8 @@ export async function authRoutes(app: FastifyInstance) {
       rememberOnboardingKey(reply, sessionId, result.apiKey);
 
       return reply.redirect(`${dashboardUrl}/dashboard?onboarding=true`);
-    } catch (err) {
-      request.log.error({ err }, 'Google OAuth error');
+    } catch {
+      request.log.error('Google OAuth error');
       return reply.redirect(`${dashboardUrl}/login?error=auth_failed`);
     }
   });
@@ -528,7 +509,7 @@ export async function authRoutes(app: FastifyInstance) {
   app.get('/auth/onboarding-key', async (request, reply) => {
     const cookies = cookie.parse(request.headers.cookie ?? '');
     const sessionId = cookies['session'];
-    if (!sessionId) {
+    if (!sessionId || !(await sessionManager.validate(sessionId))) {
       throw new UnauthorizedError('No session');
     }
 
@@ -598,7 +579,7 @@ export async function authRoutes(app: FastifyInstance) {
     }
 
     const user = await prisma.user.findUnique({
-      where: { id: session.userId },
+      where: { id: session.userId, tenant_id: session.tenantId },
       include: { tenant: { select: { name: true } } },
     });
 
@@ -673,8 +654,8 @@ export async function authRoutes(app: FastifyInstance) {
         text: `Someone requested a password reset for this SidClaw account. If it was you, open this link within 1 hour:\n\n${resetUrl}\n\nIf it was not you, ignore this email — the link expires and nothing changes.`,
         html: `<p>Someone requested a password reset for this SidClaw account.</p><p>If it was you, <a href="${resetUrl}">reset your password</a> within 1 hour.</p><p>If it was not you, ignore this email — the link expires and nothing changes.</p>`,
       })
-      .catch((error) => {
-        request.log.error({ err: error }, 'Password reset email failed');
+      .catch(() => {
+        request.log.error('Password reset email failed');
       }));
 
     return reply.send(genericResponse);

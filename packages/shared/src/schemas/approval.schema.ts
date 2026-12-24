@@ -28,6 +28,11 @@ export const ApprovalRequestSchema = z.object({
   expires_at: z.string().datetime().nullable(),
   requested_at: z.string().datetime(),
   decided_at: z.string().datetime().nullable(),
+  owner_user_id_at_request: z.string().nullable().optional(),
+  reviewer_user_id: z.string().nullable().optional(),
+  initiator_user_id: z.string().nullable().optional(),
+  registrant_user_id_at_request: z.string().nullable().optional(),
+  policy_author_user_id_at_request: z.string().nullable().optional(),
   approver_name: z.string().nullable(),
   decision_note: z.string().nullable(),
   separation_of_duties_check: SeparationOfDutiesCheckSchema,
@@ -36,7 +41,8 @@ export const ApprovalRequestSchema = z.object({
 export type ApprovalRequestInput = z.infer<typeof ApprovalRequestSchema>;
 
 export const ApprovalDecisionSchema = z.object({
-  approver_name: z.string().min(1),
+  // Legacy label is accepted for compatibility only. The session supplies the identity.
+  approver_name: z.string().min(1).optional(),
   decision_note: z.string().optional(),
 });
 

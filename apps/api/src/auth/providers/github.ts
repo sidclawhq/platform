@@ -68,35 +68,30 @@ export class GitHubProvider {
       avatar_url: string;
     };
 
-    let email = userData.email;
-
-    if (!email) {
-      const emailsResponse = await fetch('https://api.github.com/user/emails', {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          Accept: 'application/json',
-        },
-      });
-
-      if (emailsResponse.ok) {
-        const emails = (await emailsResponse.json()) as Array<{
-          email: string;
-          primary: boolean;
-          verified: boolean;
-        }>;
-        const primary = emails.find(e => e.primary && e.verified);
-        email = primary?.email ?? emails[0]?.email ?? null;
-      }
-    }
-
-    if (!email) {
-      throw new Error('Could not retrieve email from GitHub');
+    // The public profile has no verification flag. Only trust the account's
+    // primary address returned by the authenticated email API.
+    const emailsResponse = await fetch('https://api.github.com/user/emails', {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: 'application/json',
+      },
+    });
+    if (!emailsResponse.ok) throw new Error('GitHub email lookup failed');
+    const emails = (await emailsResponse.json()) as Array<{
+      email: string;
+      primary: boolean;
+      verified: boolean;
+    }>;
+    const primary = emails.find(e => e.primary === true && e.verified === true);
+    if (!Number.isSafeInteger(userData.id) || userData.id <= 0 ||
+        typeof primary?.email !== 'string' || !primary.email.trim()) {
+      throw new Error('GitHub verified identity required');
     }
 
     return {
       id: String(userData.id),
       name: userData.name ?? userData.login,
-      email,
+      email: primary.email.trim().toLowerCase(),
       avatar_url: userData.avatar_url,
     };
   }

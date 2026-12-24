@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { FastifyInstance } from 'fastify';
 import type { PrismaClient } from '../generated/prisma/index.js';
 import { z } from 'zod';
@@ -28,6 +29,7 @@ export async function userRoutes(app: FastifyInstance) {
           email: true,
           name: true,
           role: true,
+          person_id: true,
           last_login_at: true,
           created_at: true,
         },
@@ -44,11 +46,39 @@ export async function userRoutes(app: FastifyInstance) {
         email: u.email,
         name: u.name,
         role: u.role,
+        person_id: u.person_id,
         last_login_at: u.last_login_at?.toISOString() ?? null,
         created_at: u.created_at.toISOString(),
       })),
       pagination: { total, limit: take, offset: skip },
     });
+  });
+
+  // Backfill only explicit, tenant-local attestations. No name/email guessing.
+  app.patch('/users/:id/identity', { preHandler: [requireRole('admin')] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const verifier = request.userId;
+    if (!verifier || verifier === id) throw new ForbiddenError('A different workspace admin must attest this identity');
+    const { same_person_as } = z.object({ same_person_as: z.string().min(1).optional() }).strict().parse(request.body);
+    const db = request.tenantPrisma! as unknown as PrismaClient;
+    const result = await db.$transaction(async tx => {
+      const admin = await tx.user.findFirst({ where: { id: verifier, role: 'admin' } });
+      if (!admin) throw new ForbiddenError();
+      const other = same_person_as ? await tx.user.findFirst({ where: { id: same_person_as } }) : null;
+      if (same_person_as && !other?.person_id) throw new ForbiddenError('Select a verified workspace identity');
+      const person_id = other?.person_id ?? randomUUID();
+      const linked = await tx.user.updateMany({
+        where: { id, person_id: null },
+        data: { person_id, identity_verified_at: new Date(), identity_verified_by: verifier },
+      });
+      if (!linked.count) throw new ForbiddenError('Member unavailable or identity already attested');
+      await tx.reviewEvidence.create({ data: {
+        tenant_id: admin.tenant_id, subject_id: id, actor_id: verifier,
+        event: other ? 'identity_linked' : 'identity_attested',
+      } });
+      return { id, person_id };
+    }, { isolationLevel: 'Serializable' });
+    return reply.send({ data: result });
   });
 
   // PATCH /api/v1/users/:id — update role (admin only)
@@ -57,6 +87,7 @@ export async function userRoutes(app: FastifyInstance) {
     const { id } = request.params as { id: string };
     const body = UpdateUserRoleSchema.parse(request.body);
 
+    if (!request.userId) throw new ForbiddenError('Role changes require a signed-in administrator');
     // Cannot change your own role
     if (id === request.userId) {
       throw new ForbiddenError('Cannot change your own role');

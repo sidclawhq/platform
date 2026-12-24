@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { selectors } from '../helpers/selectors';
-import { getDevApiKey, createAgentViaAPI, createPolicyViaAPI, evaluateViaAPI } from '../helpers/api';
+import { provisionReviewFixture, getDevApiKey, createAgentViaAPI, createPolicyViaAPI, evaluateViaAPI } from '../helpers/api';
 
 test.use({ storageState: 'tests/browser/.auth/admin.json' });
 
@@ -38,6 +38,8 @@ test.describe('Approval Detail — Approve Flow', () => {
       policy_effect: 'approval_required',
       rationale: 'Requires human approval for E2E test',
     });
+
+    await provisionReviewFixture(approvalAgentId);
 
     // Evaluate to create a pending approval
     await evaluateViaAPI(apiKey, {
@@ -102,8 +104,8 @@ test.describe('Approval Detail — Approve Flow', () => {
     await expect(cards.first()).toBeVisible({ timeout: 15000 });
     const initialCount = await cards.count();
 
-    // Click first card to open detail
-    await cards.first().click();
+    // Use the verified fixture, not an unrelated legacy approval.
+    await cards.filter({ hasText: approvalAgentName }).click();
 
     const detailPanel = page.locator(selectors.approvals.detailPanel);
     await expect(detailPanel).toBeVisible({ timeout: 10000 });

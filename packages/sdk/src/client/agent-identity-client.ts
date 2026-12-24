@@ -16,10 +16,16 @@ interface ClientConfig {
 interface ApprovalStatusResponse {
   id: string;
   status: ApprovalStatusExtended;
+  trace_id?: string;
+  claimed?: boolean;
   decided_at: string | null;
   approver_name: string | null;
   decision_note: string | null;
 }
+
+type ApprovalPollResponse = Omit<ApprovalStatusResponse, 'status'> & {
+  status: ApprovalStatusExtended | 'ready_to_claim';
+};
 
 interface RecordOutcomeRequest {
   status: 'success' | 'error';
@@ -45,6 +51,10 @@ interface RecordTelemetryRequest {
 }
 
 interface WaitForApprovalOptions {
+  /** Bind execution to the original evaluate response when available. */
+  traceId?: string;
+  /** Host-supplied agent used in the original evaluation. */
+  agentId?: string;
   /** Timeout in ms (default: 300000 = 5 minutes) */
   timeout?: number;
   /** Poll interval in ms (default: 2000 = 2 seconds) */
@@ -83,7 +93,8 @@ export class AgentIdentityClient {
 
   /**
    * Poll for approval status until it's decided or timeout is reached.
-   * Resolves with the approval status response.
+   * Claims the execution once before returning an approved result.
+   * Use this immediately before dispatch. Never retry an uncertain claim.
    * Throws ApprovalTimeoutError if timeout is reached.
    * Throws ApprovalExpiredError if the approval expired server-side.
    */
@@ -92,7 +103,11 @@ export class AgentIdentityClient {
     options: WaitForApprovalOptions = {}
   ): Promise<ApprovalStatusResponse> {
     const { timeout = 300000, pollInterval = 2000 } = options;
+    if (!approvalRequestId || !Number.isFinite(timeout) || timeout <= 0) {
+      throw new ApprovalTimeoutError(approvalRequestId, options.traceId ?? 'unknown', timeout);
+    }
     const startTime = Date.now();
+    const path = `/api/v1/approvals/${encodeURIComponent(approvalRequestId)}`;
 
     while (true) {
       const elapsed = Date.now() - startTime;
@@ -104,20 +119,42 @@ export class AgentIdentityClient {
         );
       }
 
-      const status = await this.request<ApprovalStatusResponse>(
-        'GET',
-        `/api/v1/approvals/${approvalRequestId}/status`
-      );
+      const status = await this.request<ApprovalPollResponse>('GET', `${path}/status`);
+      if (status.status === 'denied') return { ...status, status: 'denied' };
 
-      if (status.status === 'approved' || status.status === 'denied') {
-        return status;
+      if (status.status === 'ready_to_claim') {
+        const traceId = options.traceId ?? status.trace_id;
+        if (!traceId || status.trace_id !== traceId || status.id !== approvalRequestId) {
+          throw new Error('Approval does not match the evaluated action');
+        }
+        if (Date.now() - startTime >= timeout) {
+          throw new ApprovalTimeoutError(approvalRequestId, traceId, timeout);
+        }
+
+        // An ambiguous result may mean the server already consumed the grant.
+        const claim = await this.request<{
+          id: string; trace_id: string; claimed: boolean; status: string;
+        }>('POST', `${path}/claim`, {
+          agent_id: options.agentId ?? this.config.agentId,
+          trace_id: traceId,
+        }, { singleClaim: true });
+        if (claim?.claimed !== true || claim.status !== 'approved' ||
+            claim.id !== approvalRequestId || claim.trace_id !== traceId) {
+          throw new Error('SidClaw did not confirm the execution claim');
+        }
+        if (Date.now() - startTime >= timeout) {
+          throw new ApprovalTimeoutError(approvalRequestId, traceId, timeout);
+        }
+        return { ...status, status: 'approved', claimed: true };
       }
 
       if (status.status === 'expired') {
         throw new ApprovalExpiredError(approvalRequestId, 'unknown');
       }
 
-      // Still pending — wait and poll again
+      if (status.status !== 'pending') {
+        throw new Error('Unexpected approval status. Execution requires a current claim.');
+      }
       await this.sleep(pollInterval);
     }
   }
@@ -150,11 +187,13 @@ export class AgentIdentityClient {
   private async request<T>(
     method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
     path: string,
-    body?: unknown
+    body?: unknown,
+    options: { singleClaim?: boolean } = {}
   ): Promise<T> {
+    const maxRetries = options.singleClaim ? 0 : this.config.maxRetries;
     let lastError: Error | null = null;
 
-    for (let attempt = 0; attempt <= this.config.maxRetries; attempt++) {
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
       try {
         const url = `${this.config.apiUrl}${path}`;
         const headers: Record<string, string> = {
@@ -164,11 +203,15 @@ export class AgentIdentityClient {
 
         const response = await fetch(url, {
           method,
+          redirect: 'error',
           headers,
           body: body ? JSON.stringify(body) : undefined,
         });
 
         if (response.ok) {
+          if (options.singleClaim && response.status !== 200) {
+            throw new Error('Unexpected response to approval claim');
+          }
           // Handle 204 No Content
           if (response.status === 204) return undefined as T;
           return await response.json() as T;
@@ -205,7 +248,7 @@ export class AgentIdentityClient {
             details?.remaining ?? 0,
             errorBody.request_id
           );
-          if (attempt < this.config.maxRetries) {
+          if (attempt < maxRetries) {
             await this.sleep(retryAfter * 1000);
             continue;
           }
@@ -230,7 +273,7 @@ export class AgentIdentityClient {
       }
 
       // Exponential backoff before retry (for 5xx and network errors)
-      if (attempt < this.config.maxRetries) {
+      if (attempt < maxRetries) {
         const delay = this.config.retryBaseDelayMs * Math.pow(2, attempt);
         // Add jitter: 0.5x to 1.5x the delay
         const jitteredDelay = delay * (0.5 + Math.random());

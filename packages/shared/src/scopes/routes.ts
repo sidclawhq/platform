@@ -8,11 +8,8 @@
  * exactly that reason. Matching the route pattern exactly removes the ordering
  * sensitivity entirely.
  *
- * IMPORTANT: absence from this map means the route requires `admin`. That
- * default lives in auth.ts and is deliberately fail-closed — a route added
- * without a scope entry is locked down, not exposed. ADMIN_ONLY_ROUTES below
- * therefore grants nothing; it exists so a drift test can distinguish
- * "deliberately admin-only" from "someone forgot".
+ * Every protected operation needs an explicit entry. A key, including an
+ * administrative or legacy wildcard key, cannot use an unclassified route.
  */
 
 export type RouteScopeKey = string;
@@ -60,18 +57,13 @@ export const ROUTE_SCOPES: Record<RouteScopeKey, string> = {
   'GET /api/v1/approvals/count': 'approvals:read',
   'GET /api/v1/approvals/:id': 'approvals:read',
   'GET /api/v1/approvals/:id/status': 'approvals:read',
-  'POST /api/v1/approvals/:id/approve': 'approvals:write',
-  'POST /api/v1/approvals/:id/deny': 'approvals:write',
+  'POST /api/v1/approvals/:id/claim': 'evaluate',
 };
 
 /**
  * Routes that intentionally require `admin` for API-key auth — tenant
  * administration, credential management, billing and dashboard aggregates.
  *
- * This list is documentation and a test fixture. It confers no permission:
- * auth.ts already falls through to `admin` for anything absent from
- * ROUTE_SCOPES. Its purpose is to let a drift test assert that every
- * registered route is *deliberately* one or the other.
  */
 export const ADMIN_ONLY_ROUTES: readonly RouteScopeKey[] = [
   // Credential management — an agent key must never mint or rotate keys.
@@ -110,16 +102,23 @@ export const ADMIN_ONLY_ROUTES: readonly RouteScopeKey[] = [
   // Bulk audit export — deliberately NOT traces:read. Kept admin-only to
   // preserve today's behaviour; it was never reachable by a traces:read key.
   'GET /api/v1/audit/export',
-  // Platform-wide usage, super-admin key auth.
-  'GET /api/v1/admin/usage',
 ];
 
-/**
- * Routes that never see API-key auth: unauthenticated, session-only, or
- * verified by a provider signature instead. Listed so the drift test can
- * exclude them rather than silently ignoring unmatched routes.
- */
-export const NON_API_KEY_ROUTES: readonly RouteScopeKey[] = [
+// These operations always require a human session, even for administrative keys.
+export const SESSION_ONLY_ROUTES: readonly RouteScopeKey[] = [
+  'POST /api/v1/approvals/:id/approve',
+  'POST /api/v1/approvals/:id/deny',
+  'PATCH /api/v1/users/:id/identity',
+];
+
+// Handler-owned authentication (provider signatures, platform authority,
+// login state or a session cookie) and anonymous authentication entry points.
+// These routes must never inherit API key or tenant session authority.
+export const HANDLER_AUTH_ROUTES: readonly RouteScopeKey[] = [
+  'GET /internal/cron',
+  'GET /api/v1/admin/usage',
+  'POST /api/v1/auth/password-reset/request',
+  'POST /api/v1/auth/password-reset/confirm',
   'GET /health',
   'GET /health/live',
   'GET /api/v1/auth/me',
@@ -140,4 +139,9 @@ export const NON_API_KEY_ROUTES: readonly RouteScopeKey[] = [
   'POST /api/v1/integrations/slack/actions',
   'POST /api/v1/integrations/teams/callback',
   'POST /api/v1/integrations/telegram/webhook',
+];
+
+export const NON_API_KEY_ROUTES: readonly RouteScopeKey[] = [
+  ...SESSION_ONLY_ROUTES,
+  ...HANDLER_AUTH_ROUTES,
 ];

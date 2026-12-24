@@ -218,15 +218,17 @@ describe('Tenant Settings', () => {
     expect(res.statusCode).toBe(403);
   });
 
-  it('viewer can GET /tenant/settings', async () => {
-    const viewer = await createUserWithSession('viewer');
-    const res = await app.inject({
-      method: 'GET',
-      url: '/api/v1/tenant/settings',
-      headers: viewer.headers(),
-    });
-    expect(res.statusCode).toBe(200);
-    expect(res.json().data.name).toBe('Test Workspace');
+  it('restricts tenant settings reads to administrators', async () => {
+    for (const role of ['viewer', 'reviewer'] as const) {
+      const member = await createUserWithSession(role);
+      const res = await app.inject({
+        method: 'GET',
+        url: '/api/v1/tenant/settings',
+        headers: member.headers(),
+      });
+      expect(res.statusCode).toBe(403);
+      expect(res.json()).not.toHaveProperty('data');
+    }
   });
 
   it('reviewer cannot PATCH /tenant/settings', async () => {

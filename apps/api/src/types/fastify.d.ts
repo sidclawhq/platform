@@ -8,6 +8,7 @@ declare module 'fastify' {
     userId?: string;
     userRole?: string;
     tenantPrisma?: TenantPrismaClient;
+    apiKeyId?: string;
     apiKeyScopes?: string[];
   }
 }

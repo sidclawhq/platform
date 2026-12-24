@@ -4,6 +4,9 @@ import {
   destroyTestServer,
   cleanDatabase,
   seedTestData,
+  reviewHeaders,
+  prepareReview,
+  claimApproval,
 } from '../../test-utils/test-server.js';
 import type { FastifyInstance } from 'fastify';
 import type { PrismaClient } from '../../generated/prisma/index.js';
@@ -25,6 +28,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await cleanDatabase(prisma);
   testData = await seedTestData(prisma);
+  await prepareReview(prisma, testData);
 });
 
 // Helper: create an allow policy and evaluate to generate a completed trace
@@ -60,6 +64,7 @@ async function createApprovalPolicy(policyId = 'pol-approval-001') {
       operation: 'send',
       resource_scope: 'customer_emails',
       data_classification: 'confidential',
+      author_user_id: testData.user.id,
       policy_effect: 'approval_required',
       rationale: 'Requires human review',
       priority: 100,
@@ -442,7 +447,7 @@ describe('Trace Endpoints (P1.6)', () => {
       await app.inject({
         method: 'POST',
         url: `/api/v1/approvals/${approval_request_id}/approve`,
-        headers: { authorization: `Bearer ${testData.rawApiKey}` },
+        headers: await reviewHeaders(prisma, testData.tenant.id, 'Security Reviewer'),
         payload: { approver_name: 'Security Reviewer' },
       });
 
@@ -561,11 +566,12 @@ describe('Trace Endpoints (P1.6)', () => {
       await app.inject({
         method: 'POST',
         url: `/api/v1/approvals/${approval_request_id}/approve`,
-        headers: { authorization: `Bearer ${testData.rawApiKey}` },
+        headers: await reviewHeaders(prisma, testData.tenant.id, 'Security Reviewer'),
         payload: { approver_name: 'Security Reviewer' },
       });
 
       // Record outcome
+      await claimApproval(app, testData, approval_request_id, trace_id);
       await recordOutcome(trace_id);
 
       const response = await app.inject({
@@ -679,7 +685,7 @@ describe('Trace Endpoints (P1.6)', () => {
         await app.inject({
           method: 'POST',
           url: `/api/v1/approvals/${approval_request_id}/approve`,
-          headers: { authorization: `Bearer ${testData.rawApiKey}` },
+          headers: await reviewHeaders(prisma, testData.tenant.id, 'Reviewer'),
           payload: { approver_name: 'Reviewer', decision_note: 'Looks good' },
         });
 
@@ -795,10 +801,11 @@ describe('Trace Endpoints (P1.6)', () => {
         await app.inject({
           method: 'POST',
           url: `/api/v1/approvals/${approval_request_id}/approve`,
-          headers: { authorization: `Bearer ${testData.rawApiKey}` },
+          headers: await reviewHeaders(prisma, testData.tenant.id, 'Reviewer'),
           payload: { approver_name: 'Reviewer' },
         });
-        await recordOutcome(trace_id);
+        await claimApproval(app, testData, approval_request_id, trace_id);
+ await recordOutcome(trace_id);
 
         const from = new Date(Date.now() - 86400000).toISOString();
         const to = new Date(Date.now() + 86400000).toISOString();

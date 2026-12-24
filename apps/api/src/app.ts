@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { logOptions } from './logger.js';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import type { Config } from './config.js';
 import { registerPlugins } from './server-plugins.js';
@@ -27,13 +28,17 @@ export async function buildApp(config: Config, hooks: AppHooks = {}): Promise<Fa
   const app = Fastify({
     bodyLimit: 1_048_576,
     trustProxy: true,
-    logger: {
-      level: config.environment === 'production' ? 'info' : 'debug',
-      transport: config.environment !== 'production'
-        ? { target: 'pino-pretty', options: { colorize: true } }
-        : undefined,
-    },
-    genReqId: (req) => (req.headers['x-request-id'] as string) ?? randomUUID(),
+    logger: logOptions(config.environment),
+    disableRequestLogging: true,
+    requestIdHeader: false,
+    genReqId: () => randomUUID(),
+  });
+  app.addHook('onResponse', async (request, reply) => {
+    request.log.info({
+      method: request.method,
+      statusCode: reply.statusCode,
+      durationMs: Math.round(reply.elapsedTime),
+    }, 'Request completed');
   });
   const { beforeSend } = hooks;
   if (beforeSend) app.addHook('onSend', async (request) => beforeSend(request));

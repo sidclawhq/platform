@@ -139,6 +139,8 @@ describe('governGoogleADKTool', () => {
     vi.mocked(client.waitForApproval).mockResolvedValue({
       id: 'approval-1',
       status: 'approved',
+      trace_id: 'trace-3',
+      claimed: true,
       decided_at: new Date().toISOString(),
       approver_name: 'admin',
       decision_note: 'Looks good',
@@ -151,6 +153,7 @@ describe('governGoogleADKTool', () => {
     const result = await governed.execute({ query: 'sensitive' });
 
     expect(client.waitForApproval).toHaveBeenCalledWith('approval-1', {
+      traceId: 'trace-3',
       timeout: 300_000,
       pollInterval: 2_000,
     });

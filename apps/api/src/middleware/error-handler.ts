@@ -9,7 +9,7 @@ async function errorHandlerPluginImpl(app: FastifyInstance) {
 
     // Handle our typed errors
     if (error instanceof AppError) {
-      request.log.warn({ err: error, request_id: requestId }, error.message);
+      request.log.warn({ statusCode: error.statusCode }, 'Request rejected');
       return reply.status(error.statusCode).send({
         error: error.code,
         message: error.message,
@@ -21,7 +21,7 @@ async function errorHandlerPluginImpl(app: FastifyInstance) {
 
     // Handle Fastify validation errors
     if ('validation' in error && error.validation) {
-      request.log.warn({ err: error, request_id: requestId }, 'Validation error');
+      request.log.warn('Validation error');
       return reply.status(400).send({
         error: 'validation_error',
         message: error.message,
@@ -33,7 +33,7 @@ async function errorHandlerPluginImpl(app: FastifyInstance) {
 
     // Handle Zod validation errors (from .parse() in route handlers)
     if (error instanceof ZodError) {
-      request.log.warn({ err: error, request_id: requestId }, 'Zod validation error');
+      request.log.warn('Zod validation error');
       return reply.status(400).send({
         error: 'validation_error',
         message: error.issues.map(e => `${e.path.map(String).join('.')}: ${e.message}`).join('; '),
@@ -45,7 +45,7 @@ async function errorHandlerPluginImpl(app: FastifyInstance) {
 
     // Handle JSON parse errors from malformed request bodies
     if ('statusCode' in error && (error as FastifyError).statusCode === 400 && error.message?.includes('JSON')) {
-      request.log.warn({ err: error, request_id: requestId }, 'JSON parse error');
+      request.log.warn('JSON parse error');
       return reply.status(400).send({
         error: 'validation_error',
         message: 'Invalid JSON in request body',
@@ -55,7 +55,7 @@ async function errorHandlerPluginImpl(app: FastifyInstance) {
     }
 
     if (error instanceof SyntaxError) {
-      request.log.warn({ err: error, request_id: requestId }, 'JSON syntax error');
+      request.log.warn('JSON syntax error');
       return reply.status(400).send({
         error: 'validation_error',
         message: 'Invalid JSON in request body',
@@ -64,8 +64,8 @@ async function errorHandlerPluginImpl(app: FastifyInstance) {
       });
     }
 
-    // Unhandled errors — log full stack, return sanitized
-    request.log.error({ err: error, request_id: requestId }, 'Unhandled error');
+    // Unhandled errors — avoid logging raw messages or stack traces
+    request.log.error('Unhandled error');
     return reply.status(500).send({
       error: 'internal_error',
       message: 'An unexpected error occurred',

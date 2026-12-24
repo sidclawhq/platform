@@ -29,7 +29,7 @@ The OWASP Top 10 for Agentic Applications identifies the most critical security 
 
 **Risk:** High-risk agent decisions execute without human review.
 
-**SidClaw provides:** The Approval primitive is the core differentiator. High-risk actions are flagged with rich context (agent identity, action details, risk classification, policy match) and require human approval via dashboard, Slack, Teams, or Telegram before execution proceeds.
+**SidClaw provides:** The Approval primitive is the core differentiator. High-risk actions are flagged with rich context (agent identity, action details, risk classification, policy match) and require human approval via the signed-in dashboard before execution proceeds.
 
 ## 5. Insecure Tool Usage
 
@@ -65,7 +65,7 @@ The OWASP Top 10 for Agentic Applications identifies the most critical security 
 
 **Risk:** The same person or system that creates an agent can approve its actions.
 
-**SidClaw provides:** Separation of duties is enforced at the approval level — agent owners cannot approve their own agent's requests in multi-user workspaces. The check is audited even when it fails.
+**Independent review** — Live approval requires a verified reviewer or admin outside the owner, registrant, policy author and initiator roles for that action. Retain the decision evidence. Historical `not_applicable` records and simulated decisions do not demonstrate independent approval. [Review setup](/docs/concepts/approval#separation-of-duties)
 
 ## Summary
 

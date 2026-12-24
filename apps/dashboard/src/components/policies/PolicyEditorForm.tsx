@@ -118,7 +118,7 @@ export function PolicyEditorForm({ agents, initialData, onSubmit, onCancel }: Po
       if (initialData) {
         const updatePayload: Record<string, unknown> = {};
         for (const [key, value] of Object.entries(payload)) {
-          if (key === 'agent_id' || key === 'modified_by' || key === 'modified_at') continue;
+          if (key === 'conditions' || key === 'agent_id' || key === 'modified_by' || key === 'modified_at') continue;
           updatePayload[key] = value;
         }
         await onSubmit(updatePayload);
@@ -302,6 +302,13 @@ export function PolicyEditorForm({ agents, initialData, onSubmit, onCancel }: Po
         </p>
         {errors.rationale && <p className={errorTextClass}>{errors.rationale}</p>}
       </div>
+
+      {values.policy_effect === 'approval_required' && (
+        <p className="text-sm text-text-secondary">
+          Saving confirms you reviewed this policy and records you as its author.
+          Another eligible reviewer must approve live requests. Reevaluate pending actions after changing the policy.
+        </p>
+      )}
 
       {/* Server error */}
       {serverError && (

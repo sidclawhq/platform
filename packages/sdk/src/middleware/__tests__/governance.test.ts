@@ -115,6 +115,8 @@ describe('withGovernance()', () => {
     vi.mocked(client.waitForApproval).mockResolvedValue({
       id: 'approval-1',
       status: 'approved',
+      trace_id: 'trace-3',
+      claimed: true,
       decided_at: '2026-03-20T10:00:00Z',
       approver_name: 'Alice',
       decision_note: 'Approved',
@@ -124,7 +126,7 @@ describe('withGovernance()', () => {
     const governed = withGovernance(client, GOVERNANCE_CONFIG, mockFn);
     await governed();
 
-    expect(client.waitForApproval).toHaveBeenCalledWith('approval-1', undefined);
+    expect(client.waitForApproval).toHaveBeenCalledWith('approval-1', { traceId: 'trace-3' });
   });
 
   it('executes after approval is granted', async () => {
@@ -133,6 +135,8 @@ describe('withGovernance()', () => {
     vi.mocked(client.waitForApproval).mockResolvedValue({
       id: 'approval-1',
       status: 'approved',
+      trace_id: 'trace-3',
+      claimed: true,
       decided_at: '2026-03-20T10:00:00Z',
       approver_name: 'Alice',
       decision_note: null,
@@ -222,6 +226,8 @@ describe('withGovernance()', () => {
     vi.mocked(client.waitForApproval).mockResolvedValue({
       id: 'approval-1',
       status: 'approved',
+      trace_id: 'trace-3',
+      claimed: true,
       decided_at: '2026-03-20T10:00:00Z',
       approver_name: 'Alice',
       decision_note: null,
@@ -235,6 +241,7 @@ describe('withGovernance()', () => {
     await governed();
 
     expect(client.waitForApproval).toHaveBeenCalledWith('approval-1', {
+      traceId: 'trace-3',
       timeout: 60000,
       pollInterval: 5000,
     });
@@ -340,6 +347,8 @@ describe('withGovernance — fail closed', () => {
     vi.mocked(client.waitForApproval).mockResolvedValue({
       id: 'apr-2',
       status: 'approved',
+      trace_id: 'trace-z',
+      claimed: true,
     } as unknown as ApprovalStatusResponse);
     vi.mocked(client.recordOutcome).mockResolvedValue(undefined as never);
 

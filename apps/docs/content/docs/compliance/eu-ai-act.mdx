@@ -124,7 +124,7 @@ Oversight must be "commensurate with the risks, level of autonomy, and context o
 
 **Agent Lifecycle Controls** — Admins can immediately suspend or revoke any agent, interrupting its operation across all future evaluations. This provides the "intervene or interrupt" capability Article 14 requires.
 
-**Separation of Duties** — The RBAC system ensures that oversight functions (review and approve) are separated from operational functions (deploy and configure). Agent owners cannot approve their own agent's requests.
+**Independent review** — Live approval requires a verified reviewer or admin outside the owner, registrant, policy author and initiator roles for that action. Retain the decision evidence. Historical `not_applicable` records and simulated decisions do not demonstrate independent approval. [Review setup](/docs/concepts/approval#separation-of-duties)
 
 **Anomaly Detection via Audit** — The chronological trace view, combined with risk classification, helps overseers detect anomalous patterns — unusual operations, spikes in denied requests, or agents operating outside expected parameters.
 

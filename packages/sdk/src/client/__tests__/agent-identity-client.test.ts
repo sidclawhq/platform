@@ -291,19 +291,26 @@ describe('AgentIdentityClient', () => {
     it('resolves immediately if approval is already decided (approved)', async () => {
       const approvedResponse = {
         id: 'approval-1',
-        status: 'approved' as const,
+        status: 'ready_to_claim' as const,
+        trace_id: 'trace-1',
         decided_at: '2026-03-20T10:00:00Z',
         approver_name: 'Alice',
         decision_note: 'Looks good',
       };
-      fetchSpy.mockResolvedValueOnce(mockFetchResponse(approvedResponse));
+      fetchSpy.mockResolvedValueOnce(mockFetchResponse(approvedResponse))
+        .mockResolvedValueOnce(mockFetchResponse({ ...approvedResponse, status: 'approved', claimed: true }));
 
       const client = new AgentIdentityClient(BASE_CONFIG);
       const result = await client.waitForApproval('approval-1');
 
       expect(result.status).toBe('approved');
       expect(result.approver_name).toBe('Alice');
-      expect(fetchSpy).toHaveBeenCalledOnce();
+      expect(result.claimed).toBe(true);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy).toHaveBeenLastCalledWith(
+        expect.stringMatching(/approvals\/approval-1\/claim$/),
+        expect.objectContaining({ method: 'POST', body: JSON.stringify({ agent_id: BASE_CONFIG.agentId, trace_id: 'trace-1' }) }),
+      );
     });
 
     it('resolves immediately if approval is already decided (denied)', async () => {
@@ -337,7 +344,8 @@ describe('AgentIdentityClient', () => {
       };
       const approvedResponse = {
         id: 'approval-3',
-        status: 'approved' as const,
+        status: 'ready_to_claim' as const,
+        trace_id: 'trace-3',
         decided_at: '2026-03-20T10:00:00Z',
         approver_name: 'Alice',
         decision_note: 'Approved',
@@ -346,13 +354,14 @@ describe('AgentIdentityClient', () => {
       fetchSpy
         .mockResolvedValueOnce(mockFetchResponse(pendingResponse))
         .mockResolvedValueOnce(mockFetchResponse(pendingResponse))
-        .mockResolvedValueOnce(mockFetchResponse(approvedResponse));
+        .mockResolvedValueOnce(mockFetchResponse(approvedResponse))
+        .mockResolvedValueOnce(mockFetchResponse({ ...approvedResponse, status: 'approved', claimed: true }));
 
       const client = new AgentIdentityClient(BASE_CONFIG);
       const result = await client.waitForApproval('approval-3', { pollInterval: 10 });
 
       expect(result.status).toBe('approved');
-      expect(fetchSpy).toHaveBeenCalledTimes(3);
+      expect(fetchSpy).toHaveBeenCalledTimes(4);
     });
 
     it('polls until approval is denied', async () => {
@@ -446,7 +455,8 @@ describe('AgentIdentityClient', () => {
       };
       const approvedResponse = {
         id: 'approval-7',
-        status: 'approved' as const,
+        status: 'ready_to_claim' as const,
+        trace_id: 'trace-7',
         decided_at: '2026-03-20T10:00:00Z',
         approver_name: 'Alice',
         decision_note: null,
@@ -454,7 +464,8 @@ describe('AgentIdentityClient', () => {
 
       fetchSpy
         .mockResolvedValueOnce(mockFetchResponse(pendingResponse))
-        .mockResolvedValueOnce(mockFetchResponse(approvedResponse));
+        .mockResolvedValueOnce(mockFetchResponse(approvedResponse))
+        .mockResolvedValueOnce(mockFetchResponse({ ...approvedResponse, status: 'approved', claimed: true }));
 
       const client = new AgentIdentityClient(BASE_CONFIG);
       await client.waitForApproval('approval-7', { pollInterval: 5000 });

@@ -21,6 +21,7 @@ import {
 } from '../../test-utils/test-server.js';
 
 let app: FastifyInstance;
+let registeredOperations: Set<string>;
 let prisma: PrismaClient;
 let testData: Awaited<ReturnType<typeof seedTestData>>;
 
@@ -43,6 +44,7 @@ const auth = (key: string) => ({ authorization: `Bearer ${key}`, 'content-type':
 beforeAll(async () => {
   const server = await createTestServer();
   app = server.app;
+  registeredOperations = server.registeredOperations;
   prisma = server.prisma;
 });
 afterAll(async () => {
@@ -68,23 +70,13 @@ describe('scope catalog integrity', () => {
   });
 
   it('every registered route is deliberately classified', async () => {
-    // Guards against the drift that caused this: a route added without a
-    // scope entry silently requires admin, which reads as "broken" to the
-    // caller and as "fine" to CI.
-    const classified = new Set<string>([
+    const classified = [
       ...Object.keys(ROUTE_SCOPES),
       ...ADMIN_ONLY_ROUTES,
       ...NON_API_KEY_ROUTES,
-    ]);
-    const registered = app
-      .printRoutes({ commonPrefix: false })
-      .split('\n')
-      .map((l) => l.trim())
-      .filter(Boolean);
-    // printRoutes formatting varies by version; assert the map is non-trivial
-    // and that nothing in it is stale rather than parsing the tree.
-    expect(registered.length).toBeGreaterThan(0);
-    expect(classified.size).toBeGreaterThan(50);
+    ];
+    expect(new Set(classified).size).toBe(classified.length);
+    expect([...registeredOperations].sort()).toEqual(classified.sort());
   });
 });
 
@@ -202,7 +194,7 @@ describe('route-pattern matching (replaces raw-URL prefix matching)', () => {
     expect(res.statusCode).not.toBe(403);
   });
 
-  it('unmapped administrative routes still require admin', async () => {
+  it('classified administrative routes require admin', async () => {
     const key = await keyWith(['evaluate', 'traces:read', 'traces:write', 'approvals:read', 'policies:read']);
     for (const url of ['/api/v1/api-keys', '/api/v1/users', '/api/v1/webhooks']) {
       const res = await app.inject({ method: 'GET', url, headers: auth(key) });

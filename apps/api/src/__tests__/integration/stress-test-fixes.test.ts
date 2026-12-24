@@ -4,6 +4,9 @@ import {
   destroyTestServer,
   cleanDatabase,
   seedTestData,
+  reviewHeaders,
+  prepareReview,
+  sessionHeaders,
 } from '../../test-utils/test-server.js';
 import type { FastifyInstance } from 'fastify';
 import type { PrismaClient } from '../../generated/prisma/index.js';
@@ -25,6 +28,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await cleanDatabase(prisma);
   testData = await seedTestData(prisma);
+  await prepareReview(prisma, testData);
 });
 
 // ── Helper: evaluate an action that requires approval ─────────────────────────
@@ -40,6 +44,7 @@ async function evaluateApprovalRequired() {
       operation: 'send',
       resource_scope: '*',
       data_classification: 'confidential',
+      author_user_id: testData.user.id,
       policy_effect: 'approval_required',
       rationale: 'Requires human review',
       priority: 100,
@@ -109,14 +114,14 @@ async function evaluateAllowed() {
 }
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// Fix 1: Separation of Duties — Name Normalization
+// Fix 1: Separation of Duties — authenticated owner
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-describe('Separation of Duties — name normalization', () => {
+describe('Separation of Duties — legacy display names cannot change identity', () => {
   // Agent owner is "Test Owner" (from seedTestData)
 
   beforeEach(async () => {
-    // Ensure multi-user workspace (SoD is enforced)
+    // Exercise the multi-user case
     await prisma.user.create({
       data: {
         tenant_id: testData.tenant.id,
@@ -128,52 +133,52 @@ describe('Separation of Duties — name normalization', () => {
     });
   });
 
-  it('blocks approval when approver name matches owner (case insensitive)', async () => {
+  it('blocks owner approval with a legacy name (case insensitive)', async () => {
     const evalResult = await evaluateApprovalRequired();
 
     const res = await app.inject({
       method: 'POST',
       url: `/api/v1/approvals/${evalResult.approval_request_id}/approve`,
-      headers: { authorization: `Bearer ${testData.rawApiKey}` },
+      headers: await sessionHeaders(prisma, testData.user.id, testData.tenant.id),
       payload: { approver_name: 'test owner' },
     });
 
     expect(res.statusCode).toBe(403);
   });
 
-  it('blocks approval when approver name matches owner (extra whitespace)', async () => {
+  it('blocks owner approval with a legacy name (extra whitespace)', async () => {
     const evalResult = await evaluateApprovalRequired();
 
     const res = await app.inject({
       method: 'POST',
       url: `/api/v1/approvals/${evalResult.approval_request_id}/approve`,
-      headers: { authorization: `Bearer ${testData.rawApiKey}` },
+      headers: await sessionHeaders(prisma, testData.user.id, testData.tenant.id),
       payload: { approver_name: 'Test  Owner' },
     });
 
     expect(res.statusCode).toBe(403);
   });
 
-  it('blocks approval when approver name matches owner (tabs)', async () => {
+  it('blocks owner approval with a legacy name (tabs)', async () => {
     const evalResult = await evaluateApprovalRequired();
 
     const res = await app.inject({
       method: 'POST',
       url: `/api/v1/approvals/${evalResult.approval_request_id}/approve`,
-      headers: { authorization: `Bearer ${testData.rawApiKey}` },
+      headers: await sessionHeaders(prisma, testData.user.id, testData.tenant.id),
       payload: { approver_name: 'Test\tOwner' },
     });
 
     expect(res.statusCode).toBe(403);
   });
 
-  it('blocks approval when approver name matches owner (ALL CAPS)', async () => {
+  it('blocks owner approval with a legacy name (ALL CAPS)', async () => {
     const evalResult = await evaluateApprovalRequired();
 
     const res = await app.inject({
       method: 'POST',
       url: `/api/v1/approvals/${evalResult.approval_request_id}/approve`,
-      headers: { authorization: `Bearer ${testData.rawApiKey}` },
+      headers: await sessionHeaders(prisma, testData.user.id, testData.tenant.id),
       payload: { approver_name: 'TEST OWNER' },
     });
 
@@ -186,7 +191,7 @@ describe('Separation of Duties — name normalization', () => {
     const res = await app.inject({
       method: 'POST',
       url: `/api/v1/approvals/${evalResult.approval_request_id}/approve`,
-      headers: { authorization: `Bearer ${testData.rawApiKey}` },
+      headers: await reviewHeaders(prisma, testData.tenant.id, 'Test Reviewer'),
       payload: { approver_name: 'Test Reviewer' },
     });
 
@@ -217,17 +222,19 @@ describe('Double-approve race condition', () => {
     const evalResult = await evaluateApprovalRequired();
 
     // Send two approve requests concurrently
+    const headersA = await reviewHeaders(prisma, testData.tenant.id, 'Reviewer A');
+    const headersB = await reviewHeaders(prisma, testData.tenant.id, 'Reviewer B');
     const [res1, res2] = await Promise.all([
       app.inject({
         method: 'POST',
         url: `/api/v1/approvals/${evalResult.approval_request_id}/approve`,
-        headers: { authorization: `Bearer ${testData.rawApiKey}` },
+        headers: headersA,
         payload: { approver_name: 'Reviewer A' },
       }),
       app.inject({
         method: 'POST',
         url: `/api/v1/approvals/${evalResult.approval_request_id}/approve`,
-        headers: { authorization: `Bearer ${testData.rawApiKey}` },
+        headers: headersB,
         payload: { approver_name: 'Reviewer B' },
       }),
     ]);
@@ -249,7 +256,7 @@ describe('Double-approve race condition', () => {
     const firstApprove = await app.inject({
       method: 'POST',
       url: `/api/v1/approvals/${evalResult.approval_request_id}/approve`,
-      headers: { authorization: `Bearer ${testData.rawApiKey}` },
+      headers: await reviewHeaders(prisma, testData.tenant.id, 'Reviewer A'),
       payload: { approver_name: 'Reviewer A' },
     });
     expect(firstApprove.statusCode).toBe(200);
@@ -259,7 +266,7 @@ describe('Double-approve race condition', () => {
     const ownerApprove = await app.inject({
       method: 'POST',
       url: `/api/v1/approvals/${evalResult.approval_request_id}/approve`,
-      headers: { authorization: `Bearer ${testData.rawApiKey}` },
+      headers: await sessionHeaders(prisma, testData.user.id, testData.tenant.id),
       payload: { approver_name: 'Test Owner' }, // same as agent.owner_name
     });
 
@@ -271,17 +278,19 @@ describe('Double-approve race condition', () => {
   it('rejects concurrent double-deny with 409', async () => {
     const evalResult = await evaluateApprovalRequired();
 
+    const headersA = await reviewHeaders(prisma, testData.tenant.id, 'Reviewer A');
+    const headersB = await reviewHeaders(prisma, testData.tenant.id, 'Reviewer B');
     const [res1, res2] = await Promise.all([
       app.inject({
         method: 'POST',
         url: `/api/v1/approvals/${evalResult.approval_request_id}/deny`,
-        headers: { authorization: `Bearer ${testData.rawApiKey}` },
+        headers: headersA,
         payload: { approver_name: 'Reviewer A' },
       }),
       app.inject({
         method: 'POST',
         url: `/api/v1/approvals/${evalResult.approval_request_id}/deny`,
-        headers: { authorization: `Bearer ${testData.rawApiKey}` },
+        headers: headersB,
         payload: { approver_name: 'Reviewer B' },
       }),
     ]);
@@ -296,20 +305,25 @@ describe('Double-approve race condition', () => {
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 describe('Single-user workspace approval', () => {
-  it('allows self-approval in single-user workspace with not_applicable SoD', async () => {
+  it('rejects self-approval in a single-user workspace', async () => {
     // seedTestData creates one user — single-user workspace
     const evalResult = await evaluateApprovalRequired();
 
     const res = await app.inject({
       method: 'POST',
       url: `/api/v1/approvals/${evalResult.approval_request_id}/approve`,
-      headers: { authorization: `Bearer ${testData.rawApiKey}` },
+      headers: await sessionHeaders(prisma, testData.user.id, testData.tenant.id),
       payload: { approver_name: 'Test Owner' }, // Same as agent owner
     });
 
-    expect(res.statusCode).toBe(200);
-    const body = res.json();
-    expect(body.separation_of_duties_check).toBe('not_applicable');
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error).toBe('forbidden');
+    const pending = await prisma.approvalRequest.findUniqueOrThrow({
+      where: { id: evalResult.approval_request_id },
+    });
+    expect(pending.status).toBe('pending');
+    expect(pending.reviewer_user_id).toBeNull();
+    expect(pending.claimed_at).toBeNull();
   });
 
   it('still blocks self-approval in multi-user workspace', async () => {
@@ -329,7 +343,7 @@ describe('Single-user workspace approval', () => {
     const res = await app.inject({
       method: 'POST',
       url: `/api/v1/approvals/${evalResult.approval_request_id}/approve`,
-      headers: { authorization: `Bearer ${testData.rawApiKey}` },
+      headers: await sessionHeaders(prisma, testData.user.id, testData.tenant.id),
       payload: { approver_name: 'Test Owner' },
     });
 

@@ -5,8 +5,5 @@
   "buildCommand": "cd ../.. && npx turbo run build --filter=@sidclaw/demo-healthcare",
   "regions": [
     "fra1"
-  ],
-  "env": {
-    "SIDCLAW_API_URL": "https://api.sidclaw.com"
-  }
+  ]
 }

@@ -1,7 +1,5 @@
 import { FastifyInstance } from 'fastify';
 import { timingSafeEqual } from 'node:crypto';
-import { ApprovalService } from '../../services/approval-service.js';
-import { TelegramService } from '../../services/integrations/telegram-service.js';
 import { prisma } from '../../db/client.js';
 
 interface TelegramUpdate {
@@ -81,52 +79,8 @@ export async function telegramRoutes(app: FastifyInstance) {
         return reply.send({ ok: true });
       }
 
-      const approvalService = new ApprovalService(prisma);
-
-      try {
-        if (action === 'approve') {
-          await approvalService.approve(approvalId, {
-            approver_name: telegramUser,
-            decision_note: 'Approved via Telegram',
-          });
-        } else {
-          await approvalService.deny(approvalId, {
-            approver_name: telegramUser,
-            decision_note: 'Denied via Telegram',
-          });
-        }
-
-        // Update the message
-        if (botToken && chatId && messageId) {
-          const telegramService = new TelegramService();
-          await telegramService.updateMessage(
-            botToken,
-            String(chatId),
-            messageId,
-            action === 'approve' ? 'approved' : 'denied',
-            telegramUser,
-          );
-        }
-
-        // Answer the callback query
-        await answerCallbackQuery(
-          update.callback_query.id,
-          action === 'approve' ? 'Approved' : 'Denied',
-          botToken ?? null,
-        );
-      } catch (error: unknown) {
-        const appError = error as { statusCode?: number };
-        let msg = 'Error processing action';
-        if (appError.statusCode === 409) {
-          const current = await prisma.approvalRequest.findUnique({ where: { id: approvalId }, select: { status: true } });
-          msg = current?.status === 'expired' ? 'Expired' : 'Already decided';
-        } else if (appError.statusCode === 403) {
-          msg = 'Separation of duties violation';
-        }
-        await answerCallbackQuery(update.callback_query.id, msg, botToken ?? null);
-      }
+      await answerCallbackQuery(update.callback_query.id, 'Review in the signed-in SidClaw dashboard', botToken);
     }
-
     return reply.send({ ok: true });
   });
 }

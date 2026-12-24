@@ -9,7 +9,7 @@ Evaluate AI agent actions against [SidClaw](https://sidclaw.com) governance poli
 3. Based on your configured policies, the API returns one of three decisions:
    - **allow** — The workflow continues immediately.
    - **deny** — The workflow step fails with the policy reason.
-   - **approval_required** — The action creates a GitHub Check Run with Approve/Deny buttons, then polls the SidClaw API until a human reviewer decides (or the timeout expires).
+   - **approval_required** — The action waits for an independent SidClaw decision, then claims execution once before returning success.
 
 ## Quick Start
 
@@ -38,7 +38,7 @@ jobs:
           target-integration: production
 
       - name: Deploy
-        if: steps.governance.outputs.decision != 'deny'
+        if: success() && steps.governance.outcome == 'success'
         run: ./deploy.sh
 ```
 
@@ -53,7 +53,7 @@ jobs:
 | `resource-scope` | No | `*` | Scope of the resource (e.g., `production-cluster`, `us-east-1`). |
 | `data-classification` | No | `internal` | Data classification: `public`, `internal`, `confidential`, `restricted`. |
 | `api-url` | No | `https://api.sidclaw.com` | SidClaw API URL. Override for self-hosted deployments. |
-| `wait-for-approval` | No | `true` | When approval is required, wait for a human decision before continuing. |
+| `wait-for-approval` | No | `true` | Wait for review. Setting this to false fails the step immediately when approval is required. |
 | `timeout` | No | `300` | Timeout in seconds when waiting for approval. |
 
 ## Outputs
@@ -68,14 +68,12 @@ jobs:
 
 When the policy engine returns `approval_required`:
 
-1. The action creates a **GitHub Check Run** on the commit with **Approve** and **Deny** buttons visible in the PR checks tab.
-2. The action begins polling the SidClaw API for the approval decision.
-3. A reviewer can approve or deny from either:
-   - The GitHub Check Run buttons (routed through SidClaw)
-   - The [SidClaw Dashboard](https://app.sidclaw.com/dashboard/approvals)
-4. Once decided, the workflow step either succeeds (approved) or fails (denied).
+1. If configured, an informational GitHub Check Run points to the SidClaw dashboard. The workflow step remains the execution gate.
+2. An eligible reviewer signs into SidClaw and decides the request independently of the agent owner.
+3. The action waits for the decision and submits one execution claim tied to the approval, agent and trace. Only a confirmed claim permits the next step.
+4. Denial, expiration, timeout, an unavailable claim or an unsupported response fails the step. If the claim outcome is uncertain, reconcile the operation before retrying.
 
-To use Check Run buttons, the workflow must have `checks: write` permission and the `GITHUB_TOKEN` environment variable must be available (it is by default in GitHub Actions).
+The `decision` output describes the initial policy result. Check the governance step's successful completion before dispatching the governed operation. Keep the step immediately before the operation and avoid `continue-on-error`.
 
 ## Examples
 
@@ -131,22 +129,9 @@ jobs:
           resource-scope: ${{ github.repository }}
 ```
 
-### Non-Blocking Governance (Audit Only)
+### Workflows that cannot wait
 
-If you want to log the governance decision without blocking the workflow:
-
-```yaml
-      - name: Governance check
-        id: governance
-        uses: sidclawhq/governance-action@v0
-        continue-on-error: true
-        with:
-          api-key: ${{ secrets.SIDCLAW_API_KEY }}
-          agent-id: ${{ vars.SIDCLAW_AGENT_ID }}
-          operation: deploy
-          target-integration: staging
-          wait-for-approval: 'false'
-```
+Set `wait-for-approval` to `false` for a workflow that must end immediately when independent review is required. The step fails and the operation must remain stopped.
 
 ## Environment Variables
 

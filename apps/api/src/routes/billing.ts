@@ -96,7 +96,7 @@ export async function billingRoutes(app: FastifyInstance) {
       const bodyStr = rawBody ?? (typeof request.body === 'string' ? request.body : JSON.stringify(request.body));
       event = stripe.webhooks.constructEvent(bodyStr, sig, webhookSecret);
     } catch (err) {
-      console.error('Webhook signature verification failed:', err);
+      request.log.warn('Webhook signature verification failed');
       return reply.status(400).send({ error: 'Invalid signature' });
     }
 

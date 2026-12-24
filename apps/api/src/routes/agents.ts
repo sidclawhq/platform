@@ -1,6 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import type { PrismaClient } from '../generated/prisma/index.js';
-import { AgentCreateSchema } from '@sidclaw/shared';
+import { ForbiddenError } from '../errors.js';
+import { AgentCreateSchema, AgentUpdateSchema } from '@sidclaw/shared';
 import { AgentService } from '../services/agent-service.js';
 import { requireRole } from '../middleware/require-role.js';
 import { checkPlanLimit } from '../middleware/plan-limits.js';
@@ -13,7 +14,7 @@ export async function agentRoutes(app: FastifyInstance) {
     const currentCount = await prisma.agent.count({ where: { tenant_id: request.tenantId!, lifecycle_state: { not: 'revoked' } } });
     await checkPlanLimit(prisma, request.tenantId!, 'max_agents', currentCount);
     const agentService = new AgentService(request.tenantPrisma! as unknown as PrismaClient);
-    const agent = await agentService.create(body);
+    const agent = await agentService.create(body, request.tenantId, request.userId);
 
     return reply.status(201).send({ data: agent });
   });
@@ -56,10 +57,15 @@ export async function agentRoutes(app: FastifyInstance) {
   // PATCH /api/v1/agents/:id — update agent metadata (admin only)
   app.patch('/agents/:id', { preHandler: [requireRole('admin')] }, async (request, reply) => {
     const { id } = request.params as { id: string };
-    const body = request.body as Record<string, unknown>;
+    const body = AgentUpdateSchema.omit({
+      id: true, tenant_id: true, created_by: true, created_at: true, updated_at: true,
+    }).parse(request.body);
+    if ((body.owner_user_id !== undefined || body.owner_name !== undefined) && !request.userId) {
+      throw new ForbiddenError('Owner changes require a signed-in administrator');
+    }
 
     const agentService = new AgentService(request.tenantPrisma! as unknown as PrismaClient);
-    const agent = await agentService.update(id, body);
+    const agent = await agentService.update(id, body, request.userId);
 
     return reply.status(200).send({ data: agent });
   });

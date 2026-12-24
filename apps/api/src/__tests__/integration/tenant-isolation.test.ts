@@ -3,6 +3,7 @@ import {
   createTestServer,
   destroyTestServer,
   cleanDatabase,
+  reviewHeaders,
 } from '../../test-utils/test-server.js';
 import type { FastifyInstance } from 'fastify';
 import type { PrismaClient } from '../../generated/prisma/index.js';
@@ -335,8 +336,8 @@ describe('Tenant Isolation', () => {
       const response = await app.inject({
         method: 'POST',
         url: `/api/v1/approvals/${approvalB.id}/approve`,
-        headers: authHeaders(rawKeyA),
-        payload: { approver_name: 'Attacker' },
+        headers: await reviewHeaders(prisma, tenantA.id),
+        payload: {},
       });
       expect(response.statusCode).toBe(404);
     });
@@ -345,8 +346,8 @@ describe('Tenant Isolation', () => {
       const response = await app.inject({
         method: 'POST',
         url: `/api/v1/approvals/${approvalB.id}/deny`,
-        headers: authHeaders(rawKeyA),
-        payload: { approver_name: 'Attacker' },
+        headers: await reviewHeaders(prisma, tenantA.id),
+        payload: {},
       });
       expect(response.statusCode).toBe(404);
     });

@@ -66,12 +66,8 @@ describe('Vertical Slice E2E', () => {
       // 5. Approve the request (via direct API call, simulating dashboard)
       const approveResponse = await fetch(`${process.env.TEST_API_URL ?? 'http://localhost:4000'}/api/v1/approvals/${decision.approval_request_id}/approve`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${testData.rawApiKey}`,
-        },
+        headers: testData.reviewerHeaders,
         body: JSON.stringify({
-          approver_name: 'E2E Admin', // Not the agent owner (Sarah Chen)
           decision_note: 'Verified customer context is appropriate',
         }),
       });
@@ -80,7 +76,8 @@ describe('Vertical Slice E2E', () => {
       // 6. Verify approval status changed
       const approval = await prisma.approvalRequest.findUnique({ where: { id: decision.approval_request_id! } });
       expect(approval!.status).toBe('approved');
-      expect(approval!.approver_name).toBe('E2E Admin');
+      expect(approval!.approver_name).toBe(testData.reviewer.name);
+      expect(approval!.reviewer_user_id).toBe(testData.reviewer.id);
       expect(approval!.separation_of_duties_check).toBe('pass');
 
       // 7. Verify approval_granted event was created
@@ -90,9 +87,12 @@ describe('Vertical Slice E2E', () => {
       });
       const grantedEvent = eventsAfterApproval.find(e => e.event_type === 'approval_granted');
       expect(grantedEvent).toBeDefined();
-      expect(grantedEvent!.actor_name).toBe('E2E Admin');
+      expect(grantedEvent!.actor_name).toBe(testData.reviewer.name);
 
-      // 8. Record outcome (simulating SDK after agent executes the action)
+      // 8. The original client must consume the approval before execution.
+      const claimed = await client.waitForApproval(decision.approval_request_id!, { traceId: decision.trace_id });
+      expect(claimed.status).toBe('approved');
+      expect((await prisma.approvalRequest.findUniqueOrThrow({ where: { id: approval!.id } })).claimed_at).not.toBeNull();
       await client.recordOutcome(decision.trace_id, {
         status: 'success',
         metadata: { emails_sent: 1 },
@@ -138,12 +138,8 @@ describe('Vertical Slice E2E', () => {
       // 2. Deny the request
       const denyResponse = await fetch(`${process.env.TEST_API_URL ?? 'http://localhost:4000'}/api/v1/approvals/${decision.approval_request_id}/deny`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${testData.rawApiKey}`,
-        },
+        headers: testData.reviewerHeaders,
         body: JSON.stringify({
-          approver_name: 'E2E Admin',
           decision_note: 'Need more context on financial impact',
         }),
       });
@@ -187,6 +183,16 @@ describe('Vertical Slice E2E', () => {
       });
       expect(approvals).toHaveLength(0);
 
+      // Auto-allow closes the trace during evaluation, before the executor reports success.
+      const before = await prisma.auditEvent.findMany({
+        where: { trace_id: decision.trace_id },
+        select: { id: true, event_type: true },
+      });
+      const closures = before.filter(event => event.event_type === 'trace_closed');
+      expect(closures).toHaveLength(1);
+      expect(before.some(event => event.event_type === 'operation_allowed')).toBe(true);
+      expect(before.some(event => event.event_type === 'operation_executed')).toBe(false);
+
       // 3. Record outcome
       await client.recordOutcome(decision.trace_id, { status: 'success' });
 
@@ -202,7 +208,12 @@ describe('Vertical Slice E2E', () => {
       const eventTypes = events.map(e => e.event_type);
       expect(eventTypes).toContain('operation_allowed');
       expect(eventTypes).not.toContain('approval_requested');
-      expect(eventTypes[eventTypes.length - 1]).toBe('trace_closed');
+      // Compare identities across phases so timestamp ties cannot change the assertion.
+      expect(events.filter(event => event.event_type === 'trace_closed').map(event => event.id))
+        .toEqual([closures[0]!.id]);
+      const priorIds = new Set(before.map(event => event.id));
+      expect(events.filter(event => !priorIds.has(event.id)).map(event => event.event_type))
+        .toEqual(['operation_executed']);
     });
   });
 
@@ -253,21 +264,18 @@ describe('Vertical Slice E2E', () => {
 
       expect(decision.decision).toBe('approval_required');
 
-      // 2. Try to approve as the agent owner (Sarah Chen)
+      // 2. Try to approve as the agent owner
       const response = await fetch(`${process.env.TEST_API_URL ?? 'http://localhost:4000'}/api/v1/approvals/${decision.approval_request_id}/approve`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${testData.rawApiKey}`,
-        },
-        body: JSON.stringify({
-          approver_name: 'Sarah Chen', // This IS the agent owner
-        }),
+        headers: testData.ownerHeaders,
+        body: JSON.stringify({}),
       });
 
       expect(response.status).toBe(403);
       const body = await response.json();
-      expect(body.error).toContain('separation_of_duties');
+      expect(body.error).toBe('forbidden');
+      expect(body.message).toContain('separation of duties');
+      expect((await prisma.approvalRequest.findUniqueOrThrow({ where: { id: decision.approval_request_id! } })).status).toBe('pending');
     });
   });
 
@@ -284,17 +292,19 @@ describe('Vertical Slice E2E', () => {
       });
 
       // 2. Approve it
-      await fetch(`${process.env.TEST_API_URL ?? 'http://localhost:4000'}/api/v1/approvals/${decision.approval_request_id}/approve`, {
+      const first = await fetch(`${process.env.TEST_API_URL ?? 'http://localhost:4000'}/api/v1/approvals/${decision.approval_request_id}/approve`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${testData.rawApiKey}` },
-        body: JSON.stringify({ approver_name: 'E2E Admin' }),
+        headers: testData.reviewerHeaders,
+        body: JSON.stringify({}),
       });
+
+      expect(first.status).toBe(200);
 
       // 3. Try to approve again
       const response = await fetch(`${process.env.TEST_API_URL ?? 'http://localhost:4000'}/api/v1/approvals/${decision.approval_request_id}/approve`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${testData.rawApiKey}` },
-        body: JSON.stringify({ approver_name: 'Another Admin' }),
+        headers: testData.reviewerHeaders,
+        body: JSON.stringify({}),
       });
 
       expect(response.status).toBe(409);

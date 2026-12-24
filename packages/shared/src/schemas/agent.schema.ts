@@ -23,6 +23,7 @@ export const AgentSchema = z.object({
   tenant_id: z.string().uuid(),
   name: z.string().min(1),
   description: z.string().min(1),
+  owner_user_id: z.string().min(1).nullable().optional(),
   owner_name: z.string().min(1),
   owner_role: z.string().min(1),
   team: z.string().min(1),

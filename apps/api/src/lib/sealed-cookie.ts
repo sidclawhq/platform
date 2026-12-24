@@ -44,7 +44,7 @@ export function unseal<T>(name: string, value: string | undefined): T | null {
 function serialize(name: string, value: string, maxAge: number): string {
   return cookie.serialize(name, value, {
     httpOnly: true,
-    secure: process.env['NODE_ENV'] === 'production' && process.env['SECURE_COOKIES'] !== 'false',
+    secure: process.env['NODE_ENV'] === 'production',
     sameSite: 'lax',
     path: '/api/v1/auth',
     maxAge,

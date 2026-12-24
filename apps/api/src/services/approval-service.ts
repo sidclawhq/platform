@@ -3,12 +3,9 @@ import { PrismaClient } from '../generated/prisma/index.js';
 import { ConflictError, ForbiddenError, NotFoundError } from '../errors.js';
 import { IntegrityService } from './integrity-service.js';
 
-function normalizeName(name: string): string {
-  return name.trim().replace(/\s+/g, ' ').toLowerCase();
-}
+import { lockRequest, reviewer, verifyIndependentReview, type ReviewActor } from './independent-review.js';
 
-interface ApprovalDecision {
-  approver_name: string;
+interface ApprovalDecision extends ReviewActor {
   decision_note?: string;
 }
 
@@ -73,41 +70,21 @@ export class ApprovalService {
     approvalRequestId: string,
     decision: ApprovalDecision,
   ): Promise<ApprovalWithContext> {
-    // 1. Load approval request (outside transaction — SoD check must persist even on throw)
-    const approval = await this.prisma.approvalRequest.findFirst({
-      where: { id: approvalRequestId },
-      include: { agent: { select: { owner_name: true, name: true } } },
-    });
-    if (!approval) throw new NotFoundError('ApprovalRequest', approvalRequestId);
-
-    // 1b. Early check: if already resolved, return 409 before any permission checks
-    if (approval.status !== 'pending') {
-      throw new ConflictError(`Approval request is already ${approval.status}`);
-    }
-
-    // 2. Separation of duties check (outside transaction so 'fail' persists)
-    let separationOfDutiesCheck: string;
-    const userCountResult = await this.prisma.$queryRaw<[{ count: bigint }]>`
-      SELECT count(*)::bigint as count FROM "User" WHERE tenant_id = ${approval.tenant_id}
-    `;
-    const userCount = Number(userCountResult[0].count);
-
-    if (userCount <= 1) {
-      // Single-user workspace — SoD cannot be enforced
-      separationOfDutiesCheck = 'not_applicable';
-    } else if (normalizeName(decision.approver_name) === normalizeName(approval.agent.owner_name)) {
-      // Multi-user workspace — enforce SoD (update persists outside transaction)
-      await this.prisma.approvalRequest.update({
-        where: { id: approval.id },
-        data: { separation_of_duties_check: 'fail' },
-      });
-      throw new ForbiddenError('Agent owner cannot self-approve (separation of duties violation)');
-    } else {
-      separationOfDutiesCheck = 'pass';
-    }
-
-    // 3. Approve in transaction (atomic)
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
+      const approval = await lockRequest(tx, approvalRequestId, decision.tenantId);
+      const user = await reviewer(tx, decision);
+      if (approval.status !== 'pending') throw new ConflictError(`Approval request is already ${approval.status}`);
+      try {
+        await verifyIndependentReview(tx, approval, user);
+      } catch (error) {
+        if (!(error instanceof ForbiddenError || error instanceof ConflictError)) throw error;
+        // Commit a distinct refusal record without overwriting a pending decision.
+        await tx.reviewEvidence.create({ data: {
+          tenant_id: approval.tenant_id, subject_id: approval.id, actor_id: user.id,
+          event: error instanceof ForbiddenError ? 'review_ineligible' : 'review_blocked',
+        } });
+        return error;
+      }
       const integrity = new IntegrityService(tx as unknown as PrismaClient);
 
       // Atomic conditional update — only succeeds if still pending and not expired
@@ -115,14 +92,17 @@ export class ApprovalService {
         where: {
           id: approval.id,
           status: 'pending',
-          OR: [{ expires_at: null }, { expires_at: { gt: new Date() } }],
+          expires_at: { gt: new Date() },
         },
         data: {
           status: 'approved',
           decided_at: new Date(),
-          approver_name: decision.approver_name,
+          approver_name: user.name,
+          reviewer_user_id: user.id,
+          reviewer_person_id: user.person_id,
+          decision_channel: 'dashboard',
           decision_note: decision.decision_note ?? null,
-          separation_of_duties_check: separationOfDutiesCheck,
+          separation_of_duties_check: 'pass',
         },
       });
 
@@ -139,8 +119,8 @@ export class ApprovalService {
       const eventId = randomUUID();
       const timestamp = new Date();
       const description = decision.decision_note
-        ? `Approved by ${decision.approver_name}: ${decision.decision_note}`
-        : `Approved by ${decision.approver_name}`;
+        ? `Approved by ${user.name}: ${decision.decision_note}`
+        : `Approved by ${user.name}`;
       const hash = await integrity.computeEventHash(
         tx as unknown as PrismaClient,
         approval.trace_id,
@@ -148,7 +128,7 @@ export class ApprovalService {
           id: eventId,
           event_type: 'approval_granted',
           actor_type: 'human_reviewer',
-          actor_name: decision.approver_name,
+          actor_name: user.name,
           description,
           status: 'approved',
           timestamp,
@@ -163,11 +143,12 @@ export class ApprovalService {
           approval_request_id: approval.id,
           event_type: 'approval_granted',
           actor_type: 'human_reviewer',
-          actor_name: decision.approver_name,
+          actor_name: user.name,
           description,
           status: 'approved',
           timestamp,
           integrity_hash: hash,
+          metadata: { reviewer_user_id: user.id, review_version: 1, channel: 'dashboard' },
         },
       });
 
@@ -176,7 +157,9 @@ export class ApprovalService {
 
       // 7. Return with context
       return this.getApprovalWithContext(approvalRequestId, tx as unknown as PrismaClient);
-    });
+    }, { isolationLevel: 'ReadCommitted' });
+    if (result instanceof ForbiddenError || result instanceof ConflictError) throw result;
+    return result;
   }
 
   async deny(
@@ -186,10 +169,8 @@ export class ApprovalService {
     return this.prisma.$transaction(async (tx) => {
       const integrity = new IntegrityService(tx as unknown as PrismaClient);
 
-      // 1. Load approval request
-      const approval = await tx.approvalRequest.findFirst({
-        where: { id: approvalRequestId },
-      });
+      const approval = await lockRequest(tx, approvalRequestId, decision.tenantId);
+      const user = await reviewer(tx, decision);
 
       if (!approval) throw new NotFoundError('ApprovalRequest', approvalRequestId);
 
@@ -203,7 +184,10 @@ export class ApprovalService {
         data: {
           status: 'denied',
           decided_at: new Date(),
-          approver_name: decision.approver_name,
+          approver_name: user.name,
+          reviewer_user_id: user.id,
+          reviewer_person_id: user.person_id,
+          decision_channel: 'dashboard',
           decision_note: decision.decision_note ?? null,
         },
       });
@@ -221,8 +205,8 @@ export class ApprovalService {
       const denyEventId = randomUUID();
       const denyTimestamp = new Date();
       const denyDescription = decision.decision_note
-        ? `Denied by ${decision.approver_name}: ${decision.decision_note}`
-        : `Denied by ${decision.approver_name}`;
+        ? `Denied by ${user.name}: ${decision.decision_note}`
+        : `Denied by ${user.name}`;
       const denyHash = await integrity.computeEventHash(
         tx as unknown as PrismaClient,
         approval.trace_id,
@@ -230,7 +214,7 @@ export class ApprovalService {
           id: denyEventId,
           event_type: 'approval_denied',
           actor_type: 'human_reviewer',
-          actor_name: decision.approver_name,
+          actor_name: user.name,
           description: denyDescription,
           status: 'denied',
           timestamp: denyTimestamp,
@@ -245,7 +229,7 @@ export class ApprovalService {
           approval_request_id: approval.id,
           event_type: 'approval_denied',
           actor_type: 'human_reviewer',
-          actor_name: decision.approver_name,
+          actor_name: user.name,
           description: denyDescription,
           status: 'denied',
           timestamp: denyTimestamp,
@@ -297,7 +281,39 @@ export class ApprovalService {
 
       // 7. Return with context
       return this.getApprovalWithContext(approvalRequestId, tx as unknown as PrismaClient);
-    });
+    }, { isolationLevel: 'ReadCommitted' });
+  }
+
+  async claim(id: string, actor: ReviewActor, agent_id: string, trace_id: string) {
+    return this.prisma.$transaction(async tx => {
+      const row = await lockRequest(tx, id, actor.tenantId);
+      if (row.agent_id !== agent_id || row.trace_id !== trace_id ||
+          row.initiator_key_id !== (actor.apiKeyId ?? null) || row.initiator_user_id !== (actor.userId ?? null)) {
+        throw new ForbiddenError('Release requires the original action and principal');
+      }
+      if (row.status !== 'approved' || row.claimed_at || row.separation_of_duties_check !== 'pass' ||
+          !row.reviewer_user_id || !row.reviewer_person_id) {
+        throw new ConflictError('No unclaimed independent approval');
+      }
+      const user = await reviewer(tx, { tenantId: actor.tenantId, userId: row.reviewer_user_id });
+      if (user.person_id !== row.reviewer_person_id) throw new ForbiddenError('Reviewer identity changed');
+      await verifyIndependentReview(tx, row, user);
+      const trace = await tx.auditTrace.findFirst({
+        where: { id: trace_id, agent_id, tenant_id: actor.tenantId, final_outcome: 'in_progress' },
+        select: { id: true },
+      });
+      if (!trace) throw new ConflictError('Trace is no longer executable');
+      const claimed = await tx.approvalRequest.updateMany({
+        where: { id, status: 'approved', claimed_at: null, expires_at: { gt: new Date() } },
+        data: { claimed_at: new Date() },
+      });
+      if (claimed.count !== 1) throw new ConflictError('Approval already consumed or expired');
+      await tx.reviewEvidence.create({ data: {
+        tenant_id: actor.tenantId, subject_id: id, actor_id: actor.userId ?? actor.apiKeyId,
+        event: 'execution_claimed',
+      } });
+      return { id, trace_id, status: 'approved', claimed: true };
+    }, { isolationLevel: 'ReadCommitted' });
   }
 
   async getApprovalWithContext(

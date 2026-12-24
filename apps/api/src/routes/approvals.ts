@@ -1,7 +1,8 @@
 import { FastifyInstance } from 'fastify';
 import type { PrismaClient } from '../generated/prisma/index.js';
 import { ApprovalDecisionSchema } from '@sidclaw/shared';
-import { NotFoundError } from '../errors.js';
+import { z } from 'zod';
+import { NotFoundError, ForbiddenError } from '../errors.js';
 import { ApprovalService } from '../services/approval-service.js';
 import { WebhookService } from '../services/webhook-service.js';
 import { requireRole } from '../middleware/require-role.js';
@@ -15,6 +16,10 @@ export async function approvalRoutes(app: FastifyInstance) {
       where: { id },
       select: {
         id: true,
+        trace_id: true,
+        claimed_at: true,
+        independence_version: true,
+        expires_at: true,
         status: true,
         decided_at: true,
         approver_name: true,
@@ -24,7 +29,22 @@ export async function approvalRoutes(app: FastifyInstance) {
 
     if (!approval) throw new NotFoundError('ApprovalRequest', id);
 
-    return reply.status(200).send(approval);
+    const { independence_version, claimed_at, expires_at, ...publicFields } = approval;
+    const expired = !expires_at || expires_at <= new Date() || independence_version !== 1;
+    const status = approval.status === 'approved'
+      ? (expired || claimed_at ? 'expired' : 'ready_to_claim')
+      : approval.status === 'pending' && expired ? 'expired' : approval.status;
+    return reply.header('Cache-Control', 'private, no-store').send({ ...publicFields, status });
+  });
+
+  app.post('/approvals/:id/claim', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const { agent_id, trace_id } = z.object({ agent_id: z.string().min(1), trace_id: z.string().min(1) }).strict().parse(request.body);
+    const service = new ApprovalService(request.tenantPrisma! as unknown as PrismaClient);
+    const result = await service.claim(id, {
+      tenantId: request.tenantId!, userId: request.userId, apiKeyId: request.apiKeyId,
+    }, agent_id, trace_id);
+    return reply.header('Cache-Control', 'private, no-store').send(result);
   });
 
   // GET /api/v1/approvals/count — lightweight pending count (P2.3c)
@@ -73,7 +93,9 @@ export async function approvalRoutes(app: FastifyInstance) {
   app.post('/approvals/:id/approve', { preHandler: [requireRole('reviewer', 'admin')] }, async (request, reply) => {
     const tenantId = request.tenantId!;
     const { id } = request.params as { id: string };
-    const body = ApprovalDecisionSchema.parse(request.body);
+    if (!request.userId || request.apiKeyId) throw new ForbiddenError('Sign in to review this request');
+    const { decision_note } = ApprovalDecisionSchema.parse(request.body ?? {});
+    const body = { tenantId, userId: request.userId, decision_note };
 
     const approvalService = new ApprovalService(request.tenantPrisma! as unknown as PrismaClient);
     const result = await approvalService.approve(id, body);
@@ -98,7 +120,9 @@ export async function approvalRoutes(app: FastifyInstance) {
   app.post('/approvals/:id/deny', { preHandler: [requireRole('reviewer', 'admin')] }, async (request, reply) => {
     const tenantId = request.tenantId!;
     const { id } = request.params as { id: string };
-    const body = ApprovalDecisionSchema.parse(request.body);
+    if (!request.userId || request.apiKeyId) throw new ForbiddenError('Sign in to review this request');
+    const { decision_note } = ApprovalDecisionSchema.parse(request.body ?? {});
+    const body = { tenantId, userId: request.userId, decision_note };
 
     const approvalService = new ApprovalService(request.tenantPrisma! as unknown as PrismaClient);
     const result = await approvalService.deny(id, body);

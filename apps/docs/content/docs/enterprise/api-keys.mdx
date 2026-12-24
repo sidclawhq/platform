@@ -34,13 +34,13 @@ Each API key is granted one or more scopes that control which API operations it 
 | `traces:read` | List, view, verify, and export audit traces |
 | `traces:write` | Record execution outcomes and telemetry against a trace |
 | `approvals:read` | List and view approval requests |
-| `approvals:write` | Approve or deny requests — required by the SidClaw CLI and any custom approver |
+| `approvals:write` | Legacy scope. Live decisions require a human session, even for wildcard keys. |
 | `admin` | All operations, including key management and webhook configuration |
 
 The dashboard offers presets for the common combinations:
 
 - **Agent runtime** (`evaluate`, `traces:read`, `traces:write`, `approvals:read`, `policies:read`) — what a governed agent process needs at run time; cannot change any governance rule. This is also the scope set of the key auto-created at signup.
-- **Approval client** (`approvals:read`, `approvals:write`) — for the SidClaw CLI or a custom approver.
+- **Approval monitor** (`approvals:read`) — inspect status and use the dashboard for decisions.
 - **Project setup** (`agents:write`, `policies:write`, `policies:read`, `agents:read`) — for `create-sidclaw-app --setup-key` and seed scripts; set an expiry and delete when done.
 - **Read only** (`agents:read`, `policies:read`, `traces:read`, `approvals:read`) — observability and reporting.
 

@@ -88,13 +88,13 @@ if (result.decision === 'allow') {
 
 ### Approval Required
 
-A human must approve before the action can proceed. Use [`waitForApproval()`](/docs/sdk/wait-for-approval) to poll for the decision.
+An independent reviewer must approve before the action can proceed. The current SDK wait method claims the approval for this execution. Never execute on a status read alone. Use [`waitForApproval()`](/docs/sdk/wait-for-approval) to poll for the decision.
 
 ```typescript
 if (result.decision === 'approval_required') {
   console.log('Waiting for approval:', result.approval_request_id);
 
-  const approval = await client.waitForApproval(result.approval_request_id!);
+  const approval = await client.waitForApproval(result.approval_request_id!, { traceId: result.trace_id });
 
   if (approval.status === 'approved') {
     await sendEmail(to, subject, body);
@@ -141,7 +141,7 @@ if decision.decision == "allow":
     send_email(...)
     client.record_outcome(decision.trace_id, {"status": "success"})
 elif decision.decision == "approval_required":
-    approval = client.wait_for_approval(decision.approval_request_id)
+    approval = client.wait_for_approval(decision.approval_request_id, {"trace_id": decision.trace_id})
     if approval.status == "approved":
         send_email(...)
         client.record_outcome(decision.trace_id, {"status": "success"})

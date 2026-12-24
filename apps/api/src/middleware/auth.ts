@@ -6,60 +6,52 @@ import * as cookie from 'cookie';
 import { prisma } from '../db/client.js';
 import { SessionManager } from '../auth/session.js';
 import { UnauthorizedError, ForbiddenError } from '../errors.js';
-import { ROUTE_SCOPES } from '@sidclaw/shared/scopes';
+import { ADMIN_ONLY_ROUTES, HANDLER_AUTH_ROUTES, ROUTE_SCOPES, SESSION_ONLY_ROUTES } from '@sidclaw/shared/scopes';
 
 const sessionManager = new SessionManager(prisma);
 
-// ─── Scope enforcement ────────────────────────────────────────────────────────
+// Only registered method + template pairs confer authority. Fastify's
+// automatic HEAD handler inherits its GET policy, including role checks.
+const scopeByRoute = new Map(Object.entries(ROUTE_SCOPES));
+const adminKeyRoutes = new Set(ADMIN_ONLY_ROUTES);
+const sessionOnly = new Set(SESSION_ONLY_ROUTES);
+const handlerAuth = new Set(HANDLER_AUTH_ROUTES);
 
-// Route → scope map is single-sourced in @sidclaw/shared/scopes so the mint
-// side (api-keys Zod schema, dashboard picker) and the enforce side cannot
-// drift apart again. They previously disagreed: 'approvals:write' was required
-// here but issuable nowhere, so the CLI could never approve anything.
-const SCOPE_BY_ROUTE = new Map<string, string>(Object.entries(ROUTE_SCOPES));
+function allowsKey(route: string, scopes: unknown): scopes is string[] {
+  if (!Array.isArray(scopes) || !scopes.every(s => typeof s === 'string')) return false;
+  const required = scopeByRoute.get(route);
+  if (!required && !adminKeyRoutes.has(route)) return false;
+  return scopes.includes('admin') || scopes.includes('*') || (!!required && scopes.includes(required));
+}
 
-function checkScope(request: FastifyRequest, scopes: string[]): boolean {
-  // '*' scope (legacy seed keys) and 'admin' scope allow everything
-  if (scopes.includes('admin') || scopes.includes('*')) return true;
+// Session roles are independent of API-key scopes. Every operation outside
+// these two explicit sets requires an administrator session.
+const memberReads = new Set([
+  'GET /api/v1/agents', 'GET /api/v1/agents/:id',
+  'GET /api/v1/policies', 'GET /api/v1/policies/:id', 'GET /api/v1/policies/:id/versions',
+  'GET /api/v1/traces', 'GET /api/v1/traces/:id', 'GET /api/v1/traces/:traceId/verify',
+  'GET /api/v1/approvals', 'GET /api/v1/approvals/:id', 'GET /api/v1/approvals/count',
+  'GET /api/v1/approvals/:id/status', 'GET /api/v1/dashboard/overview',
+  'GET /api/v1/search', 'GET /api/v1/tenant/info',
+]);
+const reviewRoutes = new Set([
+  'POST /api/v1/policies/test',
+  'GET /api/v1/traces/export', 'GET /api/v1/traces/:traceId/export', 'GET /api/v1/audit/export',
+  'POST /api/v1/approvals/:id/approve', 'POST /api/v1/approvals/:id/deny',
+]);
 
-  // Match on the Fastify ROUTE PATTERN, not the raw URL.
-  //
-  // The previous implementation did `routeKey.startsWith(pattern)` against the
-  // raw URL, which is unsound in both directions: a 'POST /api/v1/policies'
-  // entry would swallow 'POST /api/v1/policies/test', and several existing
-  // entries were already unreachable because an earlier, shorter prefix
-  // matched first. Exact-matching the pattern removes the ordering
-  // sensitivity entirely, and a query string can no longer affect the result.
-  const pattern = request.routeOptions?.url;
-  if (!pattern) {
-    // No matched route (404) or a framework-internal request. Nothing to
-    // authorise — fail closed rather than guessing from the raw URL.
-    return false;
-  }
-
-  const required = SCOPE_BY_ROUTE.get(`${request.method} ${pattern}`);
-  if (required === undefined) {
-    // Not in the map: tenant administration, credentials, billing, and
-    // anything newly added. Deliberately fail-closed — a route added without
-    // a scope entry is locked to admin, never silently exposed.
-    return scopes.includes('admin');
-  }
-  return scopes.includes(required);
+function allowsSession(route: string, role: string): boolean {
+  if (!scopeByRoute.has(route) && !adminKeyRoutes.has(route) && !sessionOnly.has(route)) return false;
+  if (role === 'admin') return true;
+  if (role === 'reviewer') return memberReads.has(route) || reviewRoutes.has(route);
+  return role === 'viewer' && memberReads.has(route);
 }
 
 async function authPluginImpl(app: FastifyInstance) {
   app.addHook('onRequest', async (request: FastifyRequest, _reply: FastifyReply) => {
-    // Skip auth for health check, docs, auth routes, Stripe webhook, and integration callbacks
-    if (
-      request.url === '/health' ||
-      request.url.startsWith('/docs') ||
-      request.url.startsWith('/api/v1/auth/') ||
-      request.url.startsWith('/api/v1/billing/webhook') ||
-      request.url.startsWith('/api/v1/admin/usage') ||
-      request.url.startsWith('/api/v1/integrations/')
-    ) {
-      return;
-    }
+    const method = request.method === 'HEAD' ? 'GET' : request.method;
+    const route = `${method} ${request.routeOptions.url}`;
+    if (handlerAuth.has(route)) return;
 
     // Method 1: API key auth (for SDK)
     const authHeader = request.headers.authorization;
@@ -76,23 +68,18 @@ async function authPluginImpl(app: FastifyInstance) {
         throw new UnauthorizedError('Invalid API key');
       }
 
-      if (apiKey.expires_at && apiKey.expires_at < new Date()) {
+      if (apiKey.expires_at && apiKey.expires_at <= new Date()) {
         throw new UnauthorizedError('API key has expired');
       }
 
       request.tenantId = apiKey.tenant_id;
       request.tenantPlan = apiKey.tenant.plan;
 
-      // Scope enforcement
-      // Fail closed when a key row has no scopes. The column default is
-      // '["*"]' (wildcard) for legacy seed keys, but a NULL must not become
-      // one — an absent value should grant nothing, not everything.
-      const scopes = (apiKey.scopes as string[] | null) ?? [];
-      if (!checkScope(request, scopes)) {
-        throw new ForbiddenError(
-          `API key does not have the required scope for ${request.method} ${request.url}`
-        );
+      const scopes = apiKey.scopes;
+      if (!allowsKey(route, scopes)) {
+        throw new ForbiddenError('API key does not have the required scope');
       }
+      request.apiKeyId = apiKey.id;
       request.apiKeyScopes = scopes;
 
       // Debounced last_used_at update (once per minute per key)
@@ -117,13 +104,16 @@ async function authPluginImpl(app: FastifyInstance) {
       }
 
       const user = await prisma.user.findUnique({
-        where: { id: session.userId },
+        where: { id: session.userId, tenant_id: session.tenantId },
         include: { tenant: { select: { name: true, plan: true } } },
       });
       if (!user) {
         throw new UnauthorizedError('User not found');
       }
 
+      if (!allowsSession(route, user.role)) {
+        throw new ForbiddenError('Insufficient workspace permissions');
+      }
       request.tenantId = session.tenantId;
       request.tenantPlan = user.tenant.plan;
       request.userId = user.id;

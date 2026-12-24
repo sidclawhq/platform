@@ -20,6 +20,11 @@ export interface ApprovalRequest {
   expires_at: string | null;
   requested_at: string;
   decided_at: string | null;
+  owner_user_id_at_request?: string | null;
+  reviewer_user_id?: string | null;
+  initiator_user_id?: string | null;
+  registrant_user_id_at_request?: string | null;
+  policy_author_user_id_at_request?: string | null;
   approver_name: string | null;
   decision_note: string | null;
   separation_of_duties_check: SeparationOfDutiesCheck;

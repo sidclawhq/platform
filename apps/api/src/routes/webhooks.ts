@@ -262,14 +262,14 @@ export async function webhookRoutes(app: FastifyInstance) {
           delivered: false,
           http_status: null,
           response_time_ms: responseTimeMs,
-          error: `blocked by SSRF guard: ${error.reason} — ${error.message}`,
+          error: `blocked by SSRF guard: ${error.reason}`,
         });
       }
       return reply.send({
         delivered: false,
         http_status: null,
         response_time_ms: responseTimeMs,
-        error: String(error),
+        error: 'Webhook delivery failed',
       });
     }
   });

@@ -2,7 +2,7 @@ import { AgentIdentityClient } from '@sidclaw/sdk';
 import { PrismaClient } from '../../apps/api/src/generated/prisma/index.js';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { execSync } from 'child_process';
-import { createHash, randomBytes } from 'crypto';
+import { createHash, randomBytes, randomUUID } from 'crypto';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -35,6 +35,7 @@ export async function cleanAll() {
   await prisma.policyRule.deleteMany();
   await prisma.apiKey.deleteMany();
   await prisma.agent.deleteMany();
+  await prisma.session.deleteMany();
   await prisma.user.deleteMany();
   await prisma.tenant.deleteMany();
 }
@@ -59,6 +60,9 @@ export async function seedE2EData() {
   const user = await prisma.user.create({
     data: {
       id: 'e2e-user',
+      person_id: randomUUID(),
+      identity_verified_by: 'e2e-reviewer',
+      identity_verified_at: new Date(),
       tenant_id: tenant.id,
       email: 'e2e@example.com',
       name: 'E2E Admin',
@@ -66,6 +70,36 @@ export async function seedE2EData() {
       auth_provider: 'email',
     },
   });
+
+  const reviewer = await prisma.user.create({
+    data: {
+      id: 'e2e-reviewer',
+      tenant_id: tenant.id,
+      email: 'reviewer@example.com',
+      name: 'E2E Reviewer',
+      role: 'admin',
+      auth_provider: 'email',
+      person_id: randomUUID(),
+      identity_verified_by: user.id,
+      identity_verified_at: new Date(),
+    },
+  });
+
+  const sessionHeaders = async (userId: string) => {
+    const session = await prisma.session.create({
+      data: {
+        user_id: userId,
+        tenant_id: tenant.id,
+        expires_at: new Date(Date.now() + 3_600_000),
+      },
+    });
+    const csrf = randomUUID();
+    return {
+      'Content-Type': 'application/json',
+      cookie: `session=${session.id}; csrf_token=${csrf}`,
+      'x-csrf-token': csrf,
+    };
+  };
 
   // Create API key
   const rawKey = 'ai_e2e_' + randomBytes(16).toString('hex');
@@ -88,7 +122,9 @@ export async function seedE2EData() {
       tenant_id: tenant.id,
       name: 'Customer Communications Agent',
       description: 'Drafts and routes outbound customer communications',
-      owner_name: 'Sarah Chen',
+      owner_name: user.name,
+      owner_user_id: user.id,
+      registrant_user_id: user.id,
       owner_role: 'Communications Lead',
       team: 'Customer Operations',
       environment: 'prod',
@@ -111,7 +147,9 @@ export async function seedE2EData() {
       tenant_id: tenant.id,
       name: 'Internal Knowledge Retrieval Agent',
       description: 'Retrieves and summarises internal documents',
-      owner_name: 'David Kim',
+      owner_name: user.name,
+      owner_user_id: user.id,
+      registrant_user_id: user.id,
       owner_role: 'Knowledge Systems Manager',
       team: 'Enterprise Architecture',
       environment: 'prod',
@@ -133,7 +171,9 @@ export async function seedE2EData() {
       tenant_id: tenant.id,
       name: 'Case Operations Agent',
       description: 'Manages internal case records',
-      owner_name: 'Rachel Torres',
+      owner_name: user.name,
+      owner_user_id: user.id,
+      registrant_user_id: user.id,
       owner_role: 'Operations Director',
       team: 'Case Management',
       environment: 'prod',
@@ -166,7 +206,8 @@ export async function seedE2EData() {
       priority: 100,
       is_active: true,
       policy_version: 1,
-      modified_by: 'e2e-setup',
+      modified_by: user.name,
+      author_user_id: user.id,
     },
   });
 
@@ -186,7 +227,8 @@ export async function seedE2EData() {
       priority: 100,
       is_active: true,
       policy_version: 1,
-      modified_by: 'e2e-setup',
+      modified_by: user.name,
+      author_user_id: user.id,
     },
   });
 
@@ -206,7 +248,8 @@ export async function seedE2EData() {
       priority: 100,
       is_active: true,
       policy_version: 1,
-      modified_by: 'e2e-setup',
+      modified_by: user.name,
+      author_user_id: user.id,
     },
   });
 
@@ -226,13 +269,17 @@ export async function seedE2EData() {
       priority: 100,
       is_active: true,
       policy_version: 1,
-      modified_by: 'e2e-setup',
+      modified_by: user.name,
+      author_user_id: user.id,
     },
   });
 
   return {
     tenant,
     user,
+    reviewer,
+    ownerHeaders: await sessionHeaders(user.id),
+    reviewerHeaders: await sessionHeaders(reviewer.id),
     rawApiKey: rawKey,
     commsAgent,
     knowledgeAgent,

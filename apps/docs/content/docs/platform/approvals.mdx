@@ -75,32 +75,16 @@ The detail response includes:
 
 ## Approving a request
 
-```bash
-curl -X POST https://api.sidclaw.com/api/v1/approvals/{id}/approve \
-  -H "Authorization: Bearer $API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "approver_name": "Jane Smith",
-    "decision_note": "Verified this query only accesses the customer's own records."
-  }'
-```
+1. In **Settings → Users**, have an admin verify each human against organizational records. Link alternate accounts to the same person. Another admin must verify your account. Never attest a shared account or bot.
+2. In **Agents**, confirm the accountable workspace member and check reviewer availability. For an older agent, use **Confirm or change owner**. Review and save the applicable policy as its accountable author.
+3. Ask a separate verified reviewer or admin to sign in to **Approvals**. Review the operation, resource, policy and context. Choose **Approve** or **Deny** and optionally leave a note.
+4. If identity evidence is incomplete or the owner or policy changed, resolve the issue and evaluate the action again. A new assignment does not validate a previous request.
 
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `approver_name` | `string` | Yes | Name of the person approving. |
-| `decision_note` | `string` | No | Optional note explaining the decision. |
+Use a signed-in session for [decision requests](/docs/api-reference/approvals). The server records the reviewer. The optional `decision_note` explains the decision. Clients must claim an approved request once before executing the action.
 
 ## Denying a request
 
-```bash
-curl -X POST https://api.sidclaw.com/api/v1/approvals/{id}/deny \
-  -H "Authorization: Bearer $API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "approver_name": "Jane Smith",
-    "decision_note": "Query is too broad — agent should scope to specific customer ID."
-  }'
-```
+Choose **Deny** in the dashboard. A denial blocks the operation and records the reason when supplied. A rejected attempt to approve does not count as a denial.
 
 ## Polling approval status
 
@@ -113,17 +97,20 @@ curl https://api.sidclaw.com/api/v1/approvals/{id}/status \
 
 **Response:**
 
+The poll result describes execution availability. `ready_to_claim` requires a successful one-time claim. A consumed or unverifiable approval can return `expired` here while its historical decision remains intact. Use the original execution client for the claim. The current TypeScript and Python SDK wait methods handle it automatically.
+
 ```json
 {
   "id": "appr_abc123",
-  "status": "approved",
+  "status": "ready_to_claim",
+  "trace_id": "770e8400-e29b-41d4-a716-446655440003",
   "decided_at": "2026-03-21T12:05:00Z",
   "approver_name": "Jane Smith",
   "decision_note": "Verified the query scope."
 }
 ```
 
-Possible `status` values: `pending`, `approved`, `denied`, `expired`.
+Possible `status` values: `pending`, `ready_to_claim`, `denied`, `expired`.
 
 ## Pending count
 
@@ -136,9 +123,9 @@ curl "https://api.sidclaw.com/api/v1/approvals/count?status=pending" \
 
 ## Separation of duties
 
-SidClaw enforces separation of duties: the person who registered the agent or created the policy rule should not be the same person who approves the action. When a reviewer approves or denies a request, the system checks for conflicts and records the result as part of the audit trail.
+Every live `approval_required` action needs an independent human reviewer or admin in the same workspace. The owner, registrant, effective policy author and human initiator cannot approve it, including through another account. A solo workspace can inspect a request and let it expire. An authorized reviewer or admin can deny it. Explicit `allow` and `deny` rules still apply.
 
-The separation-of-duties check result is stored on each approval request as: `pass`, `fail`, or `not_applicable`.
+Slack, Microsoft Teams, Telegram and GitHub provide notifications. Open the SidClaw dashboard and sign in to decide. Chat buttons, API keys and display names cannot authorize a live decision.
 
 ## Risk classification
 
@@ -169,6 +156,6 @@ In the SidClaw dashboard, the **Approvals** page provides:
 - A queue of pending approvals sorted by risk classification and age
 - Stale indicators for approvals approaching expiration
 - Click-through to approval detail with full context snapshot
-- Approve and Deny buttons with required approver name and optional decision note
+- Session-based decisions and an optional reviewer note
 - Historical view of past decisions with filtering by status, agent, and date
 - Risk classification badges (green for low, blue for medium, amber for high, red for critical)

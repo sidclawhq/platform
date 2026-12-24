@@ -3,7 +3,7 @@ export function DemoFooter() {
     <footer className="border-t border-[#2A2A2E] px-6 py-3">
       <div className="flex items-center justify-between">
         <div className="text-sm text-[#71717A]">
-          This demo uses <span className="text-[#A1A1AA]">real SidClaw governance</span> — policy evaluation, approvals, and traces are authentic.
+          Policy decisions, approvals and traces are simulated.
           Patient data is simulated — no real PHI is stored or transmitted.
         </div>
         <div className="flex items-center gap-4">

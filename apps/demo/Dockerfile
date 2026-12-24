@@ -19,6 +19,7 @@ COPY --from=deps /app/apps/demo/node_modules ./apps/demo/node_modules
 COPY packages/shared/ ./packages/shared/
 COPY packages/sdk/ ./packages/sdk/
 COPY apps/demo/ ./apps/demo/
+COPY apps/demo-simulation.ts ./apps/
 COPY package.json package-lock.json turbo.json tsconfig.base.json ./
 RUN npm run build -w packages/shared
 RUN npm run build -w packages/sdk

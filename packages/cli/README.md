@@ -1,7 +1,6 @@
 # @sidclaw/cli
 
-Terminal CLI for SidClaw approvals. Review and decide without opening a
-browser. MIT licensed.
+Terminal CLI for SidClaw approvals. Monitor the queue with the approvals:read scope. Decide in the signed-in dashboard. MIT licensed.
 
 ## Install
 
@@ -31,8 +30,6 @@ sidclaw approvals --watch
 |-----|--------|
 | `↑` / `↓` | Move cursor |
 | `Enter` | Show full approval JSON |
-| `A` | Approve (prompts for note) |
-| `D` | Deny (prompts for note) |
 | `Q` / `Ctrl+C` | Quit |
 
 ## Design

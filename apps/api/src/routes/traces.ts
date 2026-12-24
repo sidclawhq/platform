@@ -92,22 +92,14 @@ export async function traceRoutes(app: FastifyInstance) {
         where: { trace_id: traceId, status: 'approved' },
       });
 
-      // Fail closed on a trace held pending human approval. Such a trace is
-      // 'in_progress' (not caught by the terminalOutcomes guard above) with a
-      // 'pending' ApprovalRequest and no approved one. Without this guard an
-      // agent could POST a success outcome to finalize the trace as 'executed',
-      // bypassing the human approval gate and orphaning the pending request.
-      // Read is serialized inside the FOR UPDATE-locked section, so it can't
-      // race a concurrent approve.
+      // Outcome reporting is not an execution grant.
+      if (approvedRequest && (!approvedRequest.claimed_at || approvedRequest.independence_version !== 1 ||
+          approvedRequest.initiator_key_id !== (request.apiKeyId ?? null) ||
+          approvedRequest.initiator_user_id !== (request.userId ?? null))) {
+        throw new ConflictError('Independent approval must be claimed by the original principal');
+      }
       if (!isAlreadyExecuted && !approvedRequest) {
-        const pending = await tx.approvalRequest.findFirst({
-          where: { trace_id: traceId, status: 'pending' },
-        });
-        if (pending) {
-          throw new ConflictError(
-            'Trace is awaiting approval; cannot record outcome until the approval is granted or denied'
-          );
-        }
+        throw new ConflictError('Trace is awaiting approval or no longer executable');
       }
 
       const finalOutcome = body.status === 'success'

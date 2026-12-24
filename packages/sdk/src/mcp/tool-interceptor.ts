@@ -57,9 +57,11 @@ export async function interceptToolCall(
   }
 
   // approval_required
-  if (config.approvalWaitMode === 'block') {
+  if (decision.decision === 'approval_required' && decision.approval_request_id &&
+      decision.trace_id && config.approvalWaitMode === 'block') {
     try {
-      const approval = await client.waitForApproval(decision.approval_request_id!, {
+      const approval = await client.waitForApproval(decision.approval_request_id, {
+        traceId: decision.trace_id,
         timeout: config.approvalBlockTimeoutMs ?? 30000,
         pollInterval: 1000,
       });
@@ -81,13 +83,13 @@ export async function interceptToolCall(
         },
       };
     } catch {
-      // Timeout — return as error
+      // A claim failure must also block forwarding.
       return {
         action: 'error',
         traceId: decision.trace_id,
         error: {
           code: -32001,
-          message: `Approval required but timed out waiting: ${decision.reason}`,
+          message: `Approval unavailable or timed out: ${decision.reason}`,
           data: {
             type: 'approval_required',
             trace_id: decision.trace_id,

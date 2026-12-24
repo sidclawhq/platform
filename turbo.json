@@ -1,5 +1,6 @@
 {
   "$schema": "https://turbo.build/schema.json",
+  "globalDependencies": ["apps/demo-simulation.ts"],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],

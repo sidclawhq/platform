@@ -5,6 +5,8 @@ import {
   destroyTestServer,
   cleanDatabase,
   seedTestData,
+  prepareReview,
+  reviewHeaders,
 } from '../../test-utils/test-server.js';
 import type { FastifyInstance } from 'fastify';
 import type { PrismaClient } from '../../generated/prisma/index.js';
@@ -31,16 +33,7 @@ beforeEach(async () => {
   await cleanDatabase(prisma);
   testData = await seedTestData(prisma);
 
-  // Add second user for SoD enforcement
-  await prisma.user.create({
-    data: {
-      tenant_id: testData.tenant.id,
-      email: 'reviewer@example.com',
-      name: 'Test Reviewer',
-      role: 'reviewer',
-      auth_provider: 'email',
-    },
-  });
+  await prepareReview(prisma, testData);
 
   // Mock fetch
   fetchMock = vi.fn().mockResolvedValue({
@@ -63,6 +56,7 @@ async function createApprovalPolicy() {
     data: {
       id: 'pol-integration-test',
       tenant_id: testData.tenant.id,
+      author_user_id: testData.user.id,
       agent_id: testData.agent.id,
       policy_name: 'Require approval for send',
       target_integration: 'communications_service',
@@ -162,7 +156,7 @@ async function enableTelegramIntegration() {
 // ── Slack Integration Tests ──────────────────────────────────────────────────
 
 describe('Slack Integration', () => {
-  it('processes approve callback and updates approval status', async () => {
+  it('rejects approve callback and preserves pending status', async () => {
     await createApprovalPolicy();
     await enableSlackIntegration();
     const approvalId = await evaluateForApproval();
@@ -182,17 +176,16 @@ describe('Slack Integration', () => {
       payload: slackReq.body,
     });
 
-    expect(response.statusCode).toBe(200);
-    const body = response.json();
-    expect(body.ok).toBe(true);
-
-    // Verify the approval was actually approved in DB
-    const approval = await prisma.approvalRequest.findUnique({ where: { id: approvalId } });
-    expect(approval?.status).toBe('approved');
-    expect(approval?.approver_name).toBe('SlackReviewer');
+    expect(response.statusCode).toBe(403);
+    expect(response.json().error).toContain('signed-in SidClaw dashboard');
+    const approval = await prisma.approvalRequest.findUniqueOrThrow({ where: { id: approvalId } });
+    expect(approval.status).toBe('pending');
+    expect(approval.approver_name).toBeNull();
+    expect(approval.reviewer_user_id).toBeNull();
+    expect(approval.decision_note).toBeNull();
   });
 
-  it('processes deny callback and updates approval status', async () => {
+  it('rejects deny callback and preserves pending status', async () => {
     await createApprovalPolicy();
     await enableSlackIntegration();
     const approvalId = await evaluateForApproval();
@@ -210,26 +203,28 @@ describe('Slack Integration', () => {
       payload: slackReq.body,
     });
 
-    expect(response.statusCode).toBe(200);
-    const body = response.json();
-    expect(body.ok).toBe(true);
-
-    const approval = await prisma.approvalRequest.findUnique({ where: { id: approvalId } });
-    expect(approval?.status).toBe('denied');
+    expect(response.statusCode).toBe(403);
+    expect(response.json().error).toContain('signed-in SidClaw dashboard');
+    const approval = await prisma.approvalRequest.findUniqueOrThrow({ where: { id: approvalId } });
+    expect(approval.status).toBe('pending');
+    expect(approval.approver_name).toBeNull();
+    expect(approval.reviewer_user_id).toBeNull();
+    expect(approval.decision_note).toBeNull();
   });
 
-  it('returns 409 for already-decided approval', async () => {
+  it('rejects callback without changing a dashboard decision', async () => {
     await createApprovalPolicy();
     await enableSlackIntegration();
     const approvalId = await evaluateForApproval();
 
     // First: approve via API
-    await app.inject({
+    const first = await app.inject({
       method: 'POST',
       url: `/api/v1/approvals/${approvalId}/approve`,
-      headers: { authorization: `Bearer ${testData.rawApiKey}` },
-      payload: { approver_name: 'Direct Reviewer' },
+      headers: await reviewHeaders(prisma, testData.tenant.id, 'Direct Reviewer'),
+      payload: {},
     });
+    expect(first.statusCode).toBe(200);
 
     fetchMock.mockClear();
 
@@ -246,13 +241,15 @@ describe('Slack Integration', () => {
       payload: slackReq.body,
     });
 
-    expect(response.statusCode).toBe(200);
-    const body = response.json();
-    expect(body.response_type).toBe('ephemeral');
-    expect(body.text).toContain('already been decided');
+    expect(response.statusCode).toBe(403);
+    expect(response.json().error).toContain('signed-in SidClaw dashboard');
+    const saved = await prisma.approvalRequest.findUniqueOrThrow({ where: { id: approvalId } });
+    expect(saved.status).toBe('approved');
+    expect(saved.approver_name).toBe('Direct Reviewer');
+    expect(saved.separation_of_duties_check).toBe('pass');
   });
 
-  it('returns error for separation of duties violation', async () => {
+  it('rejects callback from owner', async () => {
     await createApprovalPolicy();
     await enableSlackIntegration();
     const approvalId = await evaluateForApproval();
@@ -271,10 +268,13 @@ describe('Slack Integration', () => {
       payload: slackReq.body,
     });
 
-    expect(response.statusCode).toBe(200);
-    const body = response.json();
-    expect(body.response_type).toBe('ephemeral');
-    expect(body.text).toContain('separation of duties');
+    expect(response.statusCode).toBe(403);
+    expect(response.json().error).toContain('signed-in SidClaw dashboard');
+    const approval = await prisma.approvalRequest.findUniqueOrThrow({ where: { id: approvalId } });
+    expect(approval.status).toBe('pending');
+    expect(approval.approver_name).toBeNull();
+    expect(approval.reviewer_user_id).toBeNull();
+    expect(approval.decision_note).toBeNull();
   });
 
   it('falls back to webhook URL when no bot token', async () => {
@@ -376,10 +376,13 @@ describe('Telegram Integration', () => {
     const body = JSON.parse((sendCall![1] as RequestInit).body as string);
     expect(body.chat_id).toBe('-100123456789');
     expect(body.reply_markup.inline_keyboard).toBeDefined();
-    expect(body.reply_markup.inline_keyboard[0].length).toBe(3); // Approve + Deny + Dashboard
+    expect(body.reply_markup.inline_keyboard).toHaveLength(1);
+    expect(body.reply_markup.inline_keyboard[0]).toHaveLength(1);
+    expect(body.reply_markup.inline_keyboard[0][0].url).toContain('/dashboard/approvals');
+    expect(body.reply_markup.inline_keyboard[0][0].callback_data).toBeUndefined();
   });
 
-  it('processes callback query for approve', async () => {
+  it('acknowledges but ignores callback query for approve', async () => {
     await createApprovalPolicy();
     await enableTelegramIntegration();
     const approvalId = await evaluateForApproval();
@@ -401,12 +404,14 @@ describe('Telegram Integration', () => {
 
     expect(response.statusCode).toBe(200);
 
-    const approval = await prisma.approvalRequest.findUnique({ where: { id: approvalId } });
-    expect(approval?.status).toBe('approved');
-    expect(approval?.approver_name).toBe('TelegramUser');
+    const approval = await prisma.approvalRequest.findUniqueOrThrow({ where: { id: approvalId } });
+    expect(approval.status).toBe('pending');
+    expect(approval.approver_name).toBeNull();
+    expect(approval.reviewer_user_id).toBeNull();
+    expect(approval.decision_note).toBeNull();
   });
 
-  it('processes callback query for deny', async () => {
+  it('acknowledges but ignores callback query for deny', async () => {
     await createApprovalPolicy();
     await enableTelegramIntegration();
     const approvalId = await evaluateForApproval();
@@ -428,17 +433,20 @@ describe('Telegram Integration', () => {
 
     expect(response.statusCode).toBe(200);
 
-    const approval = await prisma.approvalRequest.findUnique({ where: { id: approvalId } });
-    expect(approval?.status).toBe('denied');
+    const approval = await prisma.approvalRequest.findUniqueOrThrow({ where: { id: approvalId } });
+    expect(approval.status).toBe('pending');
+    expect(approval.approver_name).toBeNull();
+    expect(approval.reviewer_user_id).toBeNull();
+    expect(approval.decision_note).toBeNull();
   });
 
-  it('removes buttons and answers callback after decision', async () => {
+  it('answers callback without editing the message or deciding', async () => {
     await createApprovalPolicy();
     await enableTelegramIntegration();
     const approvalId = await evaluateForApproval();
     fetchMock.mockClear();
 
-    await app.inject({
+    const response = await app.inject({
       method: 'POST',
       url: '/api/v1/integrations/telegram/webhook',
       headers: { 'x-telegram-bot-api-secret-token': TELEGRAM_WEBHOOK_SECRET },
@@ -452,7 +460,7 @@ describe('Telegram Integration', () => {
       },
     });
 
-    // Check that editMessageReplyMarkup, sendMessage, and answerCallbackQuery were called
+    // Legacy clicks receive an acknowledgement without editing a decision.
     const telegramCalls = fetchMock.mock.calls.filter(
       (call: unknown[]) => (call[0] as string).includes('api.telegram.org'),
     );
@@ -460,12 +468,18 @@ describe('Telegram Integration', () => {
     const editMarkupCall = telegramCalls.find(
       (call: unknown[]) => (call[0] as string).includes('editMessageReplyMarkup'),
     );
-    expect(editMarkupCall).toBeDefined();
+    expect(editMarkupCall).toBeUndefined();
 
     const answerCall = telegramCalls.find(
       (call: unknown[]) => (call[0] as string).includes('answerCallbackQuery'),
     );
     expect(answerCall).toBeDefined();
+    expect(response.statusCode).toBe(200);
+    const approval = await prisma.approvalRequest.findUniqueOrThrow({ where: { id: approvalId } });
+    expect(approval.status).toBe('pending');
+    expect(approval.approver_name).toBeNull();
+    expect(approval.reviewer_user_id).toBeNull();
+    expect(approval.decision_note).toBeNull();
   });
 });
 
@@ -559,7 +573,7 @@ describe('Microsoft Teams Integration', () => {
     expect(factSet.facts[0].value).toBe(testData.agent.name);
   });
 
-  it('includes Action.Submit buttons in bot mode', async () => {
+  it('includes only a dashboard link in bot mode', async () => {
     await enableTeamsIntegration();
     await createApprovalPolicy();
     fetchMock.mockClear();
@@ -573,9 +587,10 @@ describe('Microsoft Teams Integration', () => {
 
     const card = JSON.parse((teamsCalls[0]![1] as RequestInit).body as string).attachments[0].content;
     const submitActions = card.actions.filter((a: Record<string, unknown>) => a.type === 'Action.Submit');
-    expect(submitActions.length).toBe(2); // Approve + Deny
-    expect(submitActions[0].data.action).toBe('approve');
-    expect(submitActions[1].data.action).toBe('deny');
+    expect(submitActions).toHaveLength(0);
+    expect(card.actions).toHaveLength(1);
+    expect(card.actions[0].type).toBe('Action.OpenUrl');
+    expect(card.actions[0].url).toContain('/dashboard/approvals');
   });
 
   it('falls back to OpenUrl when no bot credentials', async () => {
@@ -645,7 +660,7 @@ describe('Microsoft Teams Integration', () => {
     expect(teamsCalls.length).toBe(1);
   });
 
-  it('processes approve callback and updates approval status', async () => {
+  it('rejects approve callback and preserves pending status', async () => {
     await createApprovalPolicy();
     await enableTeamsIntegration();
     const approvalId = await evaluateForApproval();
@@ -660,15 +675,16 @@ describe('Microsoft Teams Integration', () => {
       payload: teamsReq.body,
     });
 
-    expect(response.statusCode).toBe(200);
-
-    const approval = await prisma.approvalRequest.findUnique({ where: { id: approvalId } });
-    expect(approval?.status).toBe('approved');
-    expect(approval?.approver_name).toBe('TeamsReviewer');
-    expect(approval?.decision_note).toBe('Approved via Microsoft Teams');
+    expect(response.statusCode).toBe(403);
+    expect(response.json().error).toContain('signed-in SidClaw dashboard');
+    const approval = await prisma.approvalRequest.findUniqueOrThrow({ where: { id: approvalId } });
+    expect(approval.status).toBe('pending');
+    expect(approval.approver_name).toBeNull();
+    expect(approval.reviewer_user_id).toBeNull();
+    expect(approval.decision_note).toBeNull();
   });
 
-  it('processes deny callback and updates approval status', async () => {
+  it('rejects deny callback and preserves pending status', async () => {
     await createApprovalPolicy();
     await enableTeamsIntegration();
     const approvalId = await evaluateForApproval();
@@ -683,25 +699,28 @@ describe('Microsoft Teams Integration', () => {
       payload: teamsReq.body,
     });
 
-    expect(response.statusCode).toBe(200);
-
-    const approval = await prisma.approvalRequest.findUnique({ where: { id: approvalId } });
-    expect(approval?.status).toBe('denied');
-    expect(approval?.approver_name).toBe('TeamsReviewer');
+    expect(response.statusCode).toBe(403);
+    expect(response.json().error).toContain('signed-in SidClaw dashboard');
+    const approval = await prisma.approvalRequest.findUniqueOrThrow({ where: { id: approvalId } });
+    expect(approval.status).toBe('pending');
+    expect(approval.approver_name).toBeNull();
+    expect(approval.reviewer_user_id).toBeNull();
+    expect(approval.decision_note).toBeNull();
   });
 
-  it('returns 409 for already-decided approval', async () => {
+  it('rejects callback without changing a dashboard decision', async () => {
     await createApprovalPolicy();
     await enableTeamsIntegration();
     const approvalId = await evaluateForApproval();
 
     // First: approve via API
-    await app.inject({
+    const first = await app.inject({
       method: 'POST',
       url: `/api/v1/approvals/${approvalId}/approve`,
-      headers: { authorization: `Bearer ${testData.rawApiKey}` },
-      payload: { approver_name: 'Direct Reviewer' },
+      headers: await reviewHeaders(prisma, testData.tenant.id, 'Direct Reviewer'),
+      payload: {},
     });
+    expect(first.statusCode).toBe(200);
 
     fetchMock.mockClear();
 
@@ -713,11 +732,15 @@ describe('Microsoft Teams Integration', () => {
       payload: teamsReq.body,
     });
 
-    expect(response.statusCode).toBe(409);
-    expect(response.json().message).toContain('already been decided');
+    expect(response.statusCode).toBe(403);
+    expect(response.json().error).toContain('signed-in SidClaw dashboard');
+    const saved = await prisma.approvalRequest.findUniqueOrThrow({ where: { id: approvalId } });
+    expect(saved.status).toBe('approved');
+    expect(saved.approver_name).toBe('Direct Reviewer');
+    expect(saved.separation_of_duties_check).toBe('pass');
   });
 
-  it('returns 403 for separation of duties violation', async () => {
+  it('returns 403 for callback from owner', async () => {
     await createApprovalPolicy();
     await enableTeamsIntegration();
     const approvalId = await evaluateForApproval();
@@ -733,7 +756,12 @@ describe('Microsoft Teams Integration', () => {
     });
 
     expect(response.statusCode).toBe(403);
-    expect(response.json().message).toContain('Separation of duties');
+    expect(response.json().error).toContain('signed-in SidClaw dashboard');
+    const approval = await prisma.approvalRequest.findUniqueOrThrow({ where: { id: approvalId } });
+    expect(approval.status).toBe('pending');
+    expect(approval.approver_name).toBeNull();
+    expect(approval.reviewer_user_id).toBeNull();
+    expect(approval.decision_note).toBeNull();
   });
 
   it('rejects callback with invalid signature', async () => {

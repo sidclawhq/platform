@@ -59,7 +59,7 @@ agent = Agent(
 | `default_classification` | `"internal"` | Default data classification for all tools |
 | `tool_classifications` | `{}` | Per-tool overrides (`{"tool_name": "restricted"}`) |
 | `resource_scope` | `"google_adk"` | Resource scope for policy matching |
-| `wait_for_approval` | `True` | Wait for human approval or reject immediately |
+| `wait_for_approval` | `True` | Wait for independent approval and a matching one-time execution claim or reject immediately. Upgrade the Python SDK before enabling this flow. |
 | `approval_timeout_seconds` | `300.0` | Max seconds to wait for approval |
 
 ## Requirements

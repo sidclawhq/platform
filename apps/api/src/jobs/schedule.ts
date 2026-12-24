@@ -52,7 +52,7 @@ export async function runDueJobs({ force = false } = {}): Promise<{ ran: string[
       await prisma.backgroundJob.update({ where: { type: job.type }, data: { status: 'idle', error: null } });
       ran.push(job.type);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = 'Background job failed';
       logger.error({ job: job.type, error: message }, 'Job failed');
       failed.push(job.type);
       await prisma.backgroundJob

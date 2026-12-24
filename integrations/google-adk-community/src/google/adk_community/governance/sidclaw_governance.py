@@ -91,7 +91,7 @@ class SidClawGovernanceConfig(BaseModel):
   tool_classifications: Dict[str, str] = Field(default_factory=dict)
   resource_scope: str = "google_adk"
   wait_for_approval: bool = True
-  fail_open: bool = False
+  fail_open: bool = False  # Deprecated. Governed calls always block on errors.
   approval_timeout_seconds: float = 300.0
   approval_poll_interval_seconds: float = 2.0
   state_key: str = "_sidclaw_trace_id"
@@ -195,22 +195,10 @@ class SidClawGovernanceService:
           "SidClaw policy evaluation failed for tool %s",
           tool_name,
       )
-      if self._config.fail_open:
-        return None
-      return {
-          "error": (
-              "Governance evaluation failed — tool blocked. "
-              "Set fail_open=True to allow tools when SidClaw "
-              "is unreachable."
-          ),
-      }
-
-    # Store trace ID for the after-tool callback.
-    tool_context.state[self._config.state_key] = (
-        decision.trace_id
-    )
+      return {"error": "Governance evaluation failed — tool blocked."}
 
     if decision.decision == "allow":
+      tool_context.state[self._config.state_key] = decision.trace_id
       logger.debug(
           "Tool %s allowed by policy (trace=%s)",
           tool_name,
@@ -229,7 +217,9 @@ class SidClawGovernanceService:
 
     # approval_required
     if (
-        not self._config.wait_for_approval
+        decision.decision != "approval_required"
+        or not decision.trace_id
+        or not self._config.wait_for_approval
         or not decision.approval_request_id
     ):
       logger.info(
@@ -254,6 +244,7 @@ class SidClawGovernanceService:
       status = await self._client.wait_for_approval(
           decision.approval_request_id,
           options={
+              "trace_id": decision.trace_id,
               "timeout": self._config.approval_timeout_seconds,
               "poll_interval": (
                   self._config.approval_poll_interval_seconds
@@ -272,6 +263,11 @@ class SidClawGovernanceService:
       }
 
     if status.status == "approved":
+      if (getattr(status, "claimed", False) is not True
+          or getattr(status, "trace_id", None) != decision.trace_id
+          or getattr(status, "id", None) != decision.approval_request_id):
+        return {"error": "SidClaw execution claim missing or mismatched."}
+      tool_context.state[self._config.state_key] = decision.trace_id
       logger.info(
           "Tool %s approved by %s",
           tool_name,

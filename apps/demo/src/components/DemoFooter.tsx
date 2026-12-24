@@ -2,8 +2,8 @@ export function DemoFooter() {
   return (
     <footer className="border-t border-[#2A2A2E] px-6 py-3 flex items-center justify-between">
       <div className="text-sm text-[#71717A]">
-        This demo uses <span className="text-[#A1A1AA]">real SidClaw governance</span> — the policy evaluation, approval workflow, and audit traces are 100% authentic.
-        Only the business data (accounts, emails) is simulated.
+        Policy decisions, approvals and traces are simulated.
+        All accounts and emails are fictional.
       </div>
       <div className="flex items-center gap-4">
         <span className="text-sm text-[#71717A]">Ready to govern your agents?</span>

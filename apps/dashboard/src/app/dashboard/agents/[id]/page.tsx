@@ -84,7 +84,7 @@ export default function AgentDetailPage() {
 
       {/* Two-column grid: Overview + Authority */}
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <AgentOverviewSection agent={agent} />
+        <AgentOverviewSection key={agent.id} agent={agent} onUpdated={fetchAgent} />
         <AgentAuthoritySection agent={agent} />
       </div>
 

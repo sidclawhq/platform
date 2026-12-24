@@ -123,6 +123,7 @@ export function AgentTable({ agents }: AgentTableProps) {
           {/* Owner */}
           <div className="w-[160px]">
             <span className="text-sm text-text-primary truncate block">{agent.owner_name}</span>
+            {!agent.owner_user_id && <span className="text-xs text-accent-amber">Owner link required</span>}
           </div>
 
           {/* Environment */}

@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import type { Simulation } from '../../../demo-simulation';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { SERVICES, LOGS, PENDING_DEPLOY } from '@/lib/demo-tools';
 import { ServiceList } from './ServiceList';
 import { ServiceCard } from './ServiceCard';
@@ -11,12 +12,11 @@ import { ActivityLog } from './ActivityLog';
 import type { ActivityEntry } from './ActivityLog';
 
 interface OpsDashboardProps {
-  agentId: string;
+  evaluate: Simulation['evaluate'];
 }
 
 interface ActionState {
   status: 'idle' | 'loading' | 'awaiting' | 'done' | 'blocked';
-  approvalRequestId?: string;
 }
 
 const ACTION_CONFIGS: Record<string, { operation: string; target_integration: string; resource_scope: string; data_classification: string; context: Record<string, unknown> }> = {
@@ -78,113 +78,53 @@ function nowTime() {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
 }
 
-export function OpsDashboard({ agentId }: OpsDashboardProps) {
+export function OpsDashboard({ evaluate }: OpsDashboardProps) {
   const [selectedService, setSelectedService] = useState('user-service');
   const [actionStates, setActionStates] = useState<Record<string, ActionState>>({});
   const [activity, setActivity] = useState<ActivityEntry[]>(INITIAL_ACTIVITY);
-  const [healthChecksRun, setHealthChecksRun] = useState(false);
+  const initialized = useRef(false);
 
   const addActivity = useCallback((entry: ActivityEntry) => {
     setActivity((prev) => [entry, ...prev]);
   }, []);
 
-  // Auto-run health checks on page load
   useEffect(() => {
-    if (!agentId || healthChecksRun) return;
-    setHealthChecksRun(true);
+    if (initialized.current) return;
+    initialized.current = true;
+    for (const service of Object.keys(SERVICES)) {
+      evaluate({ operation: 'check_health', target_integration: 'infrastructure_monitor', context: { service } });
+    }
+  }, [evaluate]);
 
-    const runHealthChecks = async () => {
-      for (const serviceId of Object.keys(SERVICES)) {
-        await fetch('/api/agent-action', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            agentId,
-            action: {
-              operation: 'check_health',
-              target_integration: 'infrastructure_monitor',
-              resource_scope: 'service_metrics',
-              data_classification: 'internal',
-              context: { service: serviceId },
-            },
-          }),
-        });
-      }
-    };
-
-    runHealthChecks();
-  }, [agentId, healthChecksRun]);
-
-  // Poll for approval resolution — when an awaiting action gets approved/denied, update button state
-  useEffect(() => {
-    const awaitingActions = Object.entries(actionStates).filter(
-      ([, s]) => s.status === 'awaiting' && s.approvalRequestId
-    );
-    if (awaitingActions.length === 0) return;
-
-    const checkApprovals = async () => {
-      try {
-        const res = await fetch(`/api/governance?agentId=${agentId}`);
-        if (!res.ok) return;
-        const data = await res.json();
-        const pendingIds = new Set(
-          (data.pendingApprovals ?? []).map((a: { id: string }) => a.id)
-        );
-
-        for (const [actionId, state] of awaitingActions) {
-          if (state.approvalRequestId && !pendingIds.has(state.approvalRequestId)) {
-            // Approval was resolved (no longer pending)
-            setActionStates((prev) => ({ ...prev, [actionId]: { status: 'done' } }));
-            const config = ACTION_CONFIGS[actionId];
-            addActivity({
-              time: nowTime(),
-              icon: '✓',
-              message: `Approved: ${config?.operation ?? actionId} completed successfully`,
-              type: 'success',
-            });
-          }
-        }
-      } catch {
-        // Silent fail
-      }
-    };
-
-    const interval = setInterval(checkApprovals, 2000);
-    return () => clearInterval(interval);
-  }, [actionStates, agentId, addActivity]);
-
-  const handleAction = async (actionId: string) => {
+  const handleAction = (actionId: string) => {
     const config = ACTION_CONFIGS[actionId];
     if (!config) return;
 
-    setActionStates((prev) => ({ ...prev, [actionId]: { status: 'loading' } }));
-
-    try {
-      const res = await fetch('/api/agent-action', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ agentId, action: config }),
+    const data = evaluate(config, (confirmed) => {
+      setActionStates((prev) => ({ ...prev, [actionId]: { status: confirmed ? 'done' : 'blocked' } }));
+      addActivity({
+        time: nowTime(),
+        icon: confirmed ? '✓' : '✗',
+        message: confirmed
+          ? `Simulated ${config.operation} completed`
+          : `Simulated request denied — ${config.operation}`,
+        type: confirmed ? 'success' : 'blocked',
       });
+    });
 
-      const data = await res.json();
-
-      if (data.decision === 'allow') {
-        setActionStates((prev) => ({ ...prev, [actionId]: { status: 'done' } }));
-        addActivity({ time: nowTime(), icon: '✓', message: `Allowed: ${config.operation} on ${config.target_integration}`, type: 'success' });
-      } else if (data.decision === 'approval_required') {
-        setActionStates((prev) => ({ ...prev, [actionId]: { status: 'awaiting', approvalRequestId: data.approval_request_id } }));
-        addActivity({ time: nowTime(), icon: '⏳', message: `Awaiting approval: ${config.operation}. Check governance panel →`, type: 'pending' });
-      } else if (data.decision === 'deny') {
-        setActionStates((prev) => ({ ...prev, [actionId]: { status: 'blocked' } }));
-        addActivity({ time: nowTime(), icon: '✗', message: `BLOCKED: ${config.operation} — ${data.reason}`, type: 'blocked' });
-        // Reset after 3 seconds
-        setTimeout(() => {
-          setActionStates((prev) => ({ ...prev, [actionId]: { status: 'idle' } }));
-        }, 3000);
-      }
-    } catch {
-      setActionStates((prev) => ({ ...prev, [actionId]: { status: 'idle' } }));
-      addActivity({ time: nowTime(), icon: '✗', message: `Error executing ${config.operation}`, type: 'blocked' });
+    if (data.decision === 'allow') {
+      setActionStates((prev) => ({ ...prev, [actionId]: { status: 'done' } }));
+      addActivity({ time: nowTime(), icon: '✓', message: `Allowed: ${config.operation} on ${config.target_integration}`, type: 'success' });
+    } else if (data.decision === 'approval_required') {
+      setActionStates((prev) => ({ ...prev, [actionId]: { status: 'awaiting' } }));
+      addActivity({ time: nowTime(), icon: '⏳', message: `Awaiting approval: ${config.operation}. Check governance panel →`, type: 'pending' });
+    } else if (data.decision === 'deny') {
+      setActionStates((prev) => ({ ...prev, [actionId]: { status: 'blocked' } }));
+      addActivity({ time: nowTime(), icon: '✗', message: `BLOCKED: ${config.operation} — ${data.reason}`, type: 'blocked' });
+      // Reset after 3 seconds
+      setTimeout(() => {
+        setActionStates((prev) => ({ ...prev, [actionId]: { status: 'idle' } }));
+      }, 3000);
     }
   };
 
@@ -196,7 +136,7 @@ export function OpsDashboard({ agentId }: OpsDashboardProps) {
       {/* Header */}
       <div className="border-b border-[#2A2A2E] px-5 py-4">
         <h2 className="text-base font-medium text-[#E4E4E7]">Infrastructure Overview</h2>
-        <p className="mt-1 text-sm text-[#71717A]">AI agent is monitoring 3 services. Governance decisions in real-time.</p>
+        <p className="mt-1 text-sm text-[#71717A]">Simulated service monitoring and policy decisions.</p>
       </div>
 
       {/* Scrollable content */}

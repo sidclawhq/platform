@@ -28,20 +28,23 @@ export function ApprovalDetail({
       return;
     }
 
+    let current = true;
+    setData(null);
     setLoading(true);
     setError(null);
 
     api
       .getApproval(approvalId)
       .then((result) => {
-        setData(result);
+        if (current) setData(result);
       })
       .catch((err) => {
-        setError(err instanceof Error ? err.message : 'Failed to load approval');
+        if (current) setError(err instanceof Error ? err.message : 'Failed to load approval');
       })
       .finally(() => {
-        setLoading(false);
+        if (current) setLoading(false);
       });
+    return () => { current = false; };
   }, [approvalId]);
 
   return (
@@ -63,12 +66,12 @@ export function ApprovalDetail({
         </div>
       )}
 
-      {data && !loading && (
+      {data && data.id === approvalId && !loading && (
         <>
           <ApprovalDetailSections data={data} />
           <ApprovalReviewerAction
-            approvalId={data.id}
-            status={data.status}
+            key={data.id}
+            request={data}
             onComplete={onActionComplete}
           />
         </>

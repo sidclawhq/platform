@@ -15,7 +15,7 @@ export function LogViewer({ logs }: LogViewerProps) {
     <div className="rounded-lg border border-[#2A2A2E] bg-[#0C0C0E] p-3">
       <div className="mb-2 flex items-center justify-between">
         <span className="text-sm font-medium text-[#71717A]">Recent Logs — user-service</span>
-        <span className="text-xs text-[#52525B]">live</span>
+        <span className="text-xs text-[#52525B]">simulated</span>
       </div>
       <div className="max-h-[180px] overflow-y-auto space-y-0.5 font-mono text-xs">
         {logs.map((log, i) => (

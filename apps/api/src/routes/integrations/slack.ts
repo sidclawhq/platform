@@ -1,7 +1,5 @@
-import { runInBackground } from '../../lib/background.js';
 import { FastifyInstance } from 'fastify';
 import { createHmac, timingSafeEqual } from 'crypto';
-import { ApprovalService } from '../../services/approval-service.js';
 import { prisma } from '../../db/client.js';
 
 export async function slackRoutes(app: FastifyInstance) {
@@ -100,84 +98,6 @@ export async function slackRoutes(app: FastifyInstance) {
     // Process the approval action
     const user = payload.user as Record<string, string> | undefined;
     const slackUser = user?.name ?? user?.real_name ?? 'Slack User';
-    const approvalService = new ApprovalService(prisma);
-
-    try {
-      if (actionType === 'approve_action') {
-        await approvalService.approve(approvalId, {
-          approver_name: slackUser,
-          decision_note: 'Approved via Slack',
-        });
-      } else if (actionType === 'deny_action') {
-        await approvalService.deny(approvalId, {
-          approver_name: slackUser,
-          decision_note: 'Denied via Slack',
-        });
-      }
-    } catch (error: unknown) {
-      const appError = error as { statusCode?: number };
-      const responseUrl = payload.response_url as string | undefined;
-      if (appError.statusCode === 409) {
-        // Check if expired vs already decided
-        const current = await prisma.approvalRequest.findUnique({ where: { id: approvalId }, select: { status: true } });
-        const text = current?.status === 'expired'
-          ? 'This approval has expired. Create a new request.'
-          : 'This approval has already been decided.';
-        const msg = { response_type: 'ephemeral', text };
-        if (responseUrl) { runInBackground(fetch(responseUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(msg) })); }
-        return reply.header('content-type', 'application/json').send(msg);
-      }
-      if (appError.statusCode === 403) {
-        const msg = { response_type: 'ephemeral', text: 'You cannot approve your own agent\'s requests (separation of duties).' };
-        if (responseUrl) { runInBackground(fetch(responseUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(msg) })); }
-        return reply.header('content-type', 'application/json').send(msg);
-      }
-      throw error;
-    }
-
-    // Update the original message — replace buttons with decision result
-    const decision = actionType === 'approve_action' ? 'approved' : 'denied';
-    const emoji = decision === 'approved' ? '\u{2705}' : '\u{274C}';
-    const verb = decision === 'approved' ? 'Approved' : 'Denied';
-
-    const updatedBlocks = [
-      {
-        type: 'section',
-        text: {
-          type: 'mrkdwn',
-          text: `${emoji} *${verb}* by *${slackUser}*\n\`${approval.requested_operation}\` \u{2192} \`${approval.target_integration}\` by *${approval.agent.name}*`,
-        },
-      },
-      {
-        type: 'context',
-        elements: [
-          { type: 'mrkdwn', text: '<https://sidclaw.com|SidClaw>' },
-        ],
-      },
-    ];
-
-    // Use chat.update to replace the original message in-place (removes buttons)
-    const channel = (payload.channel as Record<string, string> | undefined)?.id;
-    const messageTs = (payload.message as Record<string, string> | undefined)?.ts;
-    const slackBotToken = slackConfig?.bot_token as string | undefined;
-
-    if (slackBotToken && channel && messageTs) {
-      runInBackground(fetch('https://slack.com/api/chat.update', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${slackBotToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          channel,
-          ts: messageTs,
-          text: `${emoji} ${verb} by ${slackUser}`,
-          blocks: updatedBlocks,
-        }),
-      }));
-    }
-
-    // Return 200 to Slack (no replace_original — we handle it via chat.update above)
-    return reply.header('content-type', 'application/json').send({ ok: true });
+    return reply.status(403).send({ error: 'Review in the signed-in SidClaw dashboard' });
   });
 }

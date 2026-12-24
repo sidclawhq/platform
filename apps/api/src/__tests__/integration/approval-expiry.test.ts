@@ -4,6 +4,7 @@ import {
   destroyTestServer,
   cleanDatabase,
   seedTestData,
+  reviewHeaders,
 } from '../../test-utils/test-server.js';
 import { expireApprovals } from '../../jobs/expire-approvals.js';
 import { cleanupTraces } from '../../jobs/trace-cleanup.js';
@@ -140,7 +141,7 @@ describe('Approval Expiration', () => {
     const response = await app.inject({
       method: 'POST',
       url: `/api/v1/approvals/${approval.id}/approve`,
-      headers: { authorization: `Bearer ${testData.rawApiKey}` },
+      headers: await reviewHeaders(prisma, testData.tenant.id, 'Reviewer'),
       payload: { approver_name: 'Reviewer' },
     });
 
@@ -156,7 +157,7 @@ describe('Approval Expiration', () => {
     const response = await app.inject({
       method: 'POST',
       url: `/api/v1/approvals/${approval.id}/deny`,
-      headers: { authorization: `Bearer ${testData.rawApiKey}` },
+      headers: await reviewHeaders(prisma, testData.tenant.id, 'Reviewer'),
       payload: { approver_name: 'Reviewer' },
     });
 

@@ -55,13 +55,11 @@ export class GoogleProvider {
       throw new Error('Google OIDC: no claims in token');
     }
 
-    const email = claims.email as string | undefined;
-    const name = (claims.name as string | undefined) ?? email ?? 'Unknown';
-
-    if (!email) {
-      throw new Error('Google OIDC: no email in claims');
+    if (claims.email_verified !== true || typeof claims.email !== 'string' || !claims.email.trim() ||
+        typeof claims.sub !== 'string' || !claims.sub.trim()) {
+      throw new Error('Google verified identity required');
     }
-
-    return { email, name, sub: claims.sub as string };
+    const email = claims.email.trim().toLowerCase();
+    return { email, name: typeof claims.name === 'string' ? claims.name : email, sub: claims.sub };
   }
 }

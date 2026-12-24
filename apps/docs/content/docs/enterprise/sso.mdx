@@ -7,93 +7,26 @@ description: Configure single sign-on with Okta, Auth0, or any OIDC provider to 
 
 SidClaw supports OIDC-based single sign-on for dashboard authentication. Connect your identity provider so your team can log in with their existing corporate credentials.
 
-## Supported Providers
+## Identity requirements
 
-SidClaw works with any OIDC-compliant identity provider:
+Configure an OIDC web application that issues an ID token with a stable subject, the configured issuer, an email address and a boolean `email_verified` claim set to true. Providers that omit this assurance cannot sign users in through this flow.
 
-- **Okta** — Workforce Identity Cloud
-- **Auth0** — Auth0 by Okta
-- **Microsoft Entra ID** — Azure Active Directory
-- **Google Workspace** — Google Cloud Identity
-- **Generic OIDC** — Any provider that implements OpenID Connect Discovery
+The API uses one configured issuer per deployment. Request the `openid`, `email` and `profile` scopes. Register the exact external callback URI for the API's `/api/v1/auth/callback` handler. Set `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `OIDC_REDIRECT_URI` in the API's managed environment. Keep provider credentials server-side and use separate configurations for each environment.
 
-## Configuration Steps
+## Provision a membership before login
 
-### 1. Create an application in your IdP
+An authorized operator must establish the user's workspace and role before the first OIDC sign-in. Confirm the issuer and immutable subject through your identity provider's trusted records. Confirm the workspace assignment separately with the workspace administrator.
 
-In your identity provider, create a new application with the following settings:
+The local membership record must have a normalized lowercase email, provider `oidc` and provider ID encoded as `JSON.stringify([issuer, subject])` with the exact issuer and subject strings. Use an approved provisioning process. No automatic provisioning or role mapping occurs during the callback. An email match alone cannot establish a link.
 
-| Setting | Value |
-|---|---|
-| Application type | Web application |
-| Sign-in redirect URI | `https://app.sidclaw.com/api/auth/callback` |
-| Sign-out redirect URI | `https://app.sidclaw.com` |
-| Scopes | `openid`, `profile`, `email` |
+Existing records with only a subject as provider ID require verified relinking before rollout. Do not infer links from a display name or an email domain. If you cannot establish the binding, keep the account on hold and provide a separate account recovery process. Preserve a verified administrator access path during migration.
 
-### 2. Configure SSO in SidClaw
+## Session and role behavior
 
-Navigate to **Settings > SSO** in the dashboard and enter the values from your identity provider:
+The browser initiating login must complete it. SidClaw checks login state and PKCE and uses the registered redirect destination for the code exchange. A valid sign-in uses the stored workspace and role. An identity provider role claim does not change local permissions. Ending an identity provider session does not by itself revoke an existing SidClaw session.
 
-| Field | Description | Example |
-|---|---|---|
-| Issuer URL | Your IdP's OIDC discovery endpoint | `https://dev-123456.okta.com` |
-| Client ID | The application client ID | `0oabc123def456` |
-| Client Secret | The application client secret | `AbCdEf...` |
+Confirm your deprovisioning process separately. Remove access to the local membership and invalidate sessions when access ends. Configuration of OIDC alone does not establish an organization-wide requirement to use SSO.
 
-SidClaw uses the OIDC Discovery document at `{issuerUrl}/.well-known/openid-configuration` to auto-configure authorization, token, and userinfo endpoints.
+## Other sign-in methods
 
-### 3. Test the connection
-
-Click **Test Connection** to verify that SidClaw can communicate with your IdP. This opens a new window that walks through the full OIDC flow without affecting existing sessions.
-
-### 4. Enable SSO enforcement
-
-Once the connection is verified, enable **Require SSO** to prevent password-based login for your tenant. All users will be redirected to your identity provider.
-
-## Provider-Specific Guides
-
-### Okta
-
-1. In the Okta Admin Console, go to **Applications > Create App Integration**.
-2. Select **OIDC - OpenID Connect** and **Web Application**.
-3. Set the redirect URIs as shown above.
-4. Under **Assignments**, assign the application to the groups that should access SidClaw.
-5. Copy the Client ID, Client Secret, and Okta domain into the SidClaw SSO settings.
-
-The Issuer URL for Okta is your Okta domain: `https://your-org.okta.com`
-
-### Auth0
-
-1. In the Auth0 Dashboard, go to **Applications > Create Application**.
-2. Select **Regular Web Application**.
-3. In the application settings, configure **Allowed Callback URLs** and **Allowed Logout URLs**.
-4. Copy the Domain, Client ID, and Client Secret into SidClaw.
-
-The Issuer URL for Auth0 is: `https://your-tenant.auth0.com`
-
-### Microsoft Entra ID
-
-1. In the Azure portal, go to **App registrations > New registration**.
-2. Set the redirect URI to the callback URL above.
-3. Under **Certificates & secrets**, create a new client secret.
-4. Copy the Application (client) ID, Directory (tenant) ID, and client secret into SidClaw.
-
-The Issuer URL for Entra ID is: `https://login.microsoftonline.com/{tenant-id}/v2.0`
-
-## Role Mapping
-
-When SSO is enabled, SidClaw maps IdP claims to [RBAC roles](/docs/enterprise/rbac):
-
-| IdP Claim | SidClaw Role |
-|---|---|
-| `sidclaw_role: admin` | Admin (full access) |
-| `sidclaw_role: reviewer` | Reviewer (approve/deny + read) |
-| No claim or `sidclaw_role: viewer` | Viewer (read-only) |
-
-You can configure the claim name in your SSO settings. The default claim is `sidclaw_role`. If the claim is not present, users default to the **viewer** role.
-
-Alternatively, assign roles manually in the SidClaw dashboard under **Settings > Users** after the user's first login.
-
-## Tenant Isolation
-
-SSO is configured per tenant. Each tenant has its own IdP connection and role mappings. Users authenticated via SSO are scoped to the tenant associated with their IdP configuration and cannot access resources belonging to other tenants.
+Google requires a verified email claim. GitHub requires a verified primary email from its authenticated email service. Returning users must match the recorded provider and subject as well as the normalized email. Contact the administrator if a provider account changes. Password sign-up remains a separate workflow. Approval identity attestation is also separate from provider email verification.

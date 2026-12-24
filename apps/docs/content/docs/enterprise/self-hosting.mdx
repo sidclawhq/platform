@@ -141,7 +141,7 @@ NEXT_PUBLIC_API_URL=https://api.yourdomain.com
 COOKIE_DOMAIN=.yourdomain.com
 # If running on localhost without HTTPS, use:
 # COOKIE_DOMAIN=localhost
-# SECURE_COOKIES=false
+# Production sign-in requires HTTPS, including behind a reverse proxy.
 ```
 
 Start the services:
@@ -211,7 +211,7 @@ Change these immediately in production by configuring an auth provider (OIDC, Gi
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `COOKIE_DOMAIN` | `.sidclaw.com` (production) | Cookie domain — set to `.yourdomain.com` or `localhost` for local dev |
-| `SECURE_COOKIES` | `true` (production) | Set to `false` when not using HTTPS (e.g., localhost) |
+| `SECURE_COOKIES` | Ignored | Session, CSRF and sign-in cookies always require HTTPS in production. |
 
 ### Optional — Ports
 

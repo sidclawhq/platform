@@ -63,12 +63,8 @@ jobs:
 When the policy evaluates to `approval_required`:
 
 1. The action creates a **GitHub Check Run** on the commit with status "pending"
-2. The check run includes **Approve** and **Deny** buttons visible in the GitHub PR UI
-3. A reviewer can approve from:
-   - The GitHub Check Run buttons directly
-   - The SidClaw dashboard
-   - Slack, Teams, or Telegram (if chat integrations are configured)
-4. Once approved, the workflow continues; if denied, the step fails
+2. A verified independent reviewer or admin signs in to the SidClaw dashboard and checks the recorded action.
+3. Treat GitHub checks as status notifications. Do not release an operation based solely on PR activity or approval status. Require a successful [execution claim](/docs/api-reference/approvals) for the original action before running it.
 
 ## Examples
 
@@ -124,8 +120,7 @@ For fire-and-forget checks where you want to log the decision but not block:
 The [SidClaw GitHub App](https://github.com/apps/sidclaw-governance) enhances the action by providing:
 
 - Check Run status updates on PRs
-- Interactive Approve/Deny buttons in the GitHub UI
-- Webhook callbacks for approval decisions
+- A signal that an independent dashboard review is needed
 
 Install it on your organization at [github.com/apps/sidclaw-governance](https://github.com/apps/sidclaw-governance).
 

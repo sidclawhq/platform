@@ -2,21 +2,20 @@
 
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { api, ApiError } from '@/lib/api-client';
+import { api, ApiError, type ApprovalDetailResponse } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth-context';
 import { usePermissions } from '@/lib/permissions';
 
 interface ApprovalReviewerActionProps {
-  approvalId: string;
-  status: string;
+  request: ApprovalDetailResponse;
   onComplete: () => void;
 }
 
 export function ApprovalReviewerAction({
-  approvalId,
-  status,
+  request,
   onComplete,
 }: ApprovalReviewerActionProps) {
+  const { id: approvalId, status } = request;
   const { user } = useAuth();
   const { canApprove } = usePermissions();
   const [note, setNote] = useState('');
@@ -36,15 +35,26 @@ export function ApprovalReviewerAction({
     );
   }
 
+  const parties = [
+    request.owner_user_id_at_request,
+    request.registrant_user_id_at_request,
+    request.policy_author_user_id_at_request,
+  ];
+  let blocked: string | null = null;
+  if (!request.expires_at || Date.parse(request.expires_at) <= Date.now()) {
+    blocked = 'The review deadline is missing or has passed. Evaluate the action again.';
+  } else if (request.policy_version_at_request !== request.policy_rule.policy_version) {
+    blocked = 'The policy changed or its original version is unknown. Evaluate the action again.';
+  } else if (parties.some(id => !id)) {
+    blocked = 'Identity records are incomplete. Ask an admin to confirm the owner and policy, then evaluate the action again.';
+  } else if (!user || parties.includes(user.id) || request.initiator_user_id === user.id) {
+    blocked = 'You are involved in this action. Ask an independent reviewer or admin to review it.';
+  }
+
   const handleAction = async (action: 'approve' | 'deny') => {
     setLoading(action);
     try {
-      const body: { approver_name: string; decision_note?: string } = {
-        approver_name: user?.name ?? 'Unknown',
-      };
-      if (note.trim()) {
-        body.decision_note = note.trim();
-      }
+      const body = note.trim() ? { decision_note: note.trim() } : {};
 
       if (action === 'approve') {
         await api.approveRequest(approvalId, body);
@@ -58,10 +68,10 @@ export function ApprovalReviewerAction({
     } catch (err) {
       if (err instanceof ApiError) {
         if (err.status === 409) {
-          toast.error('This approval has already been decided');
+          toast.error('This request has changed or expired. Check its latest status.');
           onComplete();
         } else if (err.status === 403) {
-          toast.error('You cannot approve this request because you are the agent\'s owner (separation of duties). Ask another team member with the \'reviewer\' or \'admin\' role to approve it.');
+          toast.error(err.message || 'Your account is ineligible for this decision. Ask an independent reviewer or admin.');
         } else {
           toast.error(err.message);
         }
@@ -79,6 +89,11 @@ export function ApprovalReviewerAction({
         Reviewer Action
       </h3>
 
+      <p role="status" className="mt-2 text-sm text-text-secondary">
+        {blocked ?? 'Only an independent reviewer or admin can approve. Owners, registrants, policy authors and initiators cannot approve their own work.'}
+        {' '}Without an eligible reviewer, the request can be denied or left to expire.
+      </p>
+
       <textarea
         data-testid="reviewer-note"
         value={note}
@@ -93,7 +108,7 @@ export function ApprovalReviewerAction({
           type="button"
           data-testid="approve-button"
           onClick={() => handleAction('approve')}
-          disabled={loading !== null}
+          disabled={loading !== null || !!blocked}
           className="rounded bg-accent-green/80 px-6 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-green disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {loading === 'approve' ? 'Approving...' : 'Approve'}

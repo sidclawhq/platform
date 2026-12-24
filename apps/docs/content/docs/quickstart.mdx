@@ -5,6 +5,10 @@ description: Get governance on your first agent action in under 2 minutes.
 
 # Quick Start
 
+**Trying it alone?** Use the [local simulation](/docs/integrations/sidclaw-demo). Demo decisions cannot authorize live actions.
+
+**Connecting a live workspace?** [Set up independent review](/docs/concepts/approval#separation-of-duties) before running a tool that needs approval. Arrange for two distinct workspace admins to verify each other and all participants. You need a verified owner, a verified registrant, a verified policy author and a separate eligible reviewer. One person may own the agent and author the policy.
+
 ## The fast path (recommended)
 
 Create a fully working governed agent with one command:
@@ -34,7 +38,7 @@ Your project includes 3 demo tools, each hitting a different policy:
 | Tool | Policy | What you see |
 |------|--------|-------------|
 | `search_docs` | **allow** | Executes immediately. The trace appears in the [audit log](https://app.sidclaw.com/dashboard/audit). |
-| `send_email` | **approval_required** | Paused. Open the [approval queue](https://app.sidclaw.com/dashboard/approvals) to see the request, review the context, and approve or deny. |
+| `send_email` | **approval_required** | Paused. Ask an independent reviewer to open the [queue](https://app.sidclaw.com/dashboard/approvals) and decide. Without a reviewer, the operation stays blocked. |
 | `export_data` | **deny** | Blocked before execution. The SDK throws `ActionDeniedError`. |
 
 This is the core loop: **Identity > Policy > Approval > Trace**. Every agent action is evaluated, and every decision is recorded.
@@ -114,7 +118,7 @@ When your agent calls `sendEmail`, the SDK:
 2. The Policy Engine matches the action against your rules
 3. Based on the policy decision:
    - **`allow`** — Executes the function immediately and records the outcome
-   - **`approval_required`** — Polls until a human reviewer approves or denies, then executes or throws
+   - **`approval_required`** — Waits for independent review and a successful execution claim before running the tool
    - **`deny`** — Throws `ActionDeniedError` without executing
 
 ### 6. Handle errors

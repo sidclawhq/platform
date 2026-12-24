@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { api, ApiError } from '@/lib/api-client';
+import { OwnerSelect, type Owner } from './OwnerSelect';
 import { useAuth } from '@/lib/auth-context';
 
 interface AgentCreateModalProps {
@@ -21,7 +22,7 @@ export function AgentCreateModal({ onClose, onCreated }: AgentCreateModalProps) 
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [ownerName, setOwnerName] = useState(user?.name ?? '');
+  const [owner, setOwner] = useState<Owner | null>(user);
   const [ownerRole, setOwnerRole] = useState('');
   const [team, setTeam] = useState('');
   const [environment, setEnvironment] = useState<string>('dev');
@@ -33,13 +34,15 @@ export function AgentCreateModal({ onClose, onCreated }: AgentCreateModalProps) 
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!owner) return;
     setSubmitting(true);
 
     try {
       const result = await api.createAgent({
         name: name.trim(),
         description: description.trim(),
-        owner_name: ownerName.trim(),
+        owner_name: owner.name,
+        owner_user_id: owner.id,
         owner_role: ownerRole.trim(),
         team: team.trim(),
         environment,
@@ -92,11 +95,7 @@ export function AgentCreateModal({ onClose, onCreated }: AgentCreateModalProps) 
           </div>
 
           <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="owner-name" className={labelClass}>Owner Name</label>
-              <input id="owner-name" type="text" required value={ownerName} onChange={(e) => setOwnerName(e.target.value)}
-                className={inputClass} />
-            </div>
+            <OwnerSelect value={owner} onChange={setOwner} />
             <div>
               <label htmlFor="owner-role" className={labelClass}>Owner Role</label>
               <input id="owner-role" type="text" required value={ownerRole} onChange={(e) => setOwnerRole(e.target.value)}
@@ -161,7 +160,7 @@ export function AgentCreateModal({ onClose, onCreated }: AgentCreateModalProps) 
               className="rounded-md border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-surface-2 transition-colors">
               Cancel
             </button>
-            <button type="submit" disabled={submitting}
+            <button type="submit" disabled={submitting || !owner}
               className="rounded-md bg-[#3B82F6] px-4 py-2 text-sm font-medium text-white hover:bg-[#3B82F6]/90 transition-colors disabled:opacity-50">
               {submitting ? 'Registering...' : 'Register Agent'}
             </button>

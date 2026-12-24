@@ -58,7 +58,7 @@ export class JobRunner {
         update: { status: 'idle', last_run_at: new Date(), error: null },
       });
     } catch (error) {
-      const errorMsg = error instanceof Error ? error.message : String(error);
+      const errorMsg = 'Background job failed';
       logger.error({ job: job.type, error: errorMsg }, 'Job failed');
       await prisma.backgroundJob.upsert({
         where: { type: job.type },

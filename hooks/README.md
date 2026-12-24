@@ -62,13 +62,10 @@ All options are environment variables — no config file.
 | `SIDCLAW_BASE_URL` | — (required) | SidClaw instance URL |
 | `SIDCLAW_API_KEY` | — (required) | API key (scope: evaluate + read) |
 | `SIDCLAW_AGENT_ID` | `claude-code` | Agent identity registered with SidClaw |
-| `SIDCLAW_HOOK_MODE` | `enforce` | `enforce` blocks; `observe` logs only |
 | `SIDCLAW_GUARD_TIMEOUT` | `2.5` | Seconds to wait for the evaluate call |
 | `SIDCLAW_APPROVAL_TIMEOUT` | `300` | Max seconds the hook waits for human approval |
 | `SIDCLAW_GOVERNED_CATEGORIES` | `execution,file_io,orchestration,mcp` | Which tool categories to govern (or `all`) |
 | `SIDCLAW_DASHBOARD_URL` | derived from base URL | Where to send approvers |
-| `SIDCLAW_FAIL_OPEN` | `false` | `true` allows tool calls on transport/server failures. **Auth errors (401/403) are never fail-open** — a revoked or wrong API key will always block, so operators can't accidentally bypass governance with a stale key. Rate limits (429) are ALSO not covered by this — use the separate opt-in below. |
-| `SIDCLAW_FAIL_OPEN_ON_RATE_LIMIT` | `false` | `true` allows tool calls when SidClaw responds with 429. Default is closed because rate limits usually mean the tenant is legitimately over-quota — silently bypassing governance hides real problems. Turn on only if your Claude Code usage is so bursty that rate-limit fail-closed is worse than the governance gap. |
 | `SIDCLAW_HOOK_DEBUG` | — | Set to any value to stream hook debug output to stderr |
 | `SIDCLAW_WORKSPACE` | `pwd` | Base directory for "outside workspace" checks |
 | `SIDCLAW_MODEL_PRICING` | built-in | Override JSON of per-1M-token prices |
@@ -122,12 +119,12 @@ evaluate requests and shown on approval cards.
 
 ## Safety model
 
-- **Fail closed by default.** If SidClaw is unreachable, the hook blocks
-  the action (unless `SIDCLAW_FAIL_OPEN=true`).
+- **Fail closed.** Governed tool calls stop when the server is unavailable.
+  Legacy observe and fail-open settings cannot override a live governance decision.
 - **Every governed call creates a trace.** Even `allow` decisions produce a
   hash-chained audit trail you can replay.
-- **Observability mode.** `SIDCLAW_HOOK_MODE=observe` logs decisions without
-  blocking — great for rolling out governance gradually.
+- **Independent approval.** The hook waits for a verified decision and claims
+  the original trace once before releasing the tool. An uncertain claim stops execution.
 - **Hook outputs go to stderr.** Claude Code shows stderr to the user, so
   denial reasons and approval URLs are visible in the conversation.
 

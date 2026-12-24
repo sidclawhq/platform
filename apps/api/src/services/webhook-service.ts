@@ -66,7 +66,7 @@ export class WebhookService {
       }
     } catch (error) {
       // Log but don't throw — webhook dispatch failures must not affect primary operations
-      console.error('Webhook dispatch error:', error);
+      console.error('Webhook dispatch error');
     }
   }
 
@@ -106,7 +106,7 @@ export class WebhookService {
         if (safetyError instanceof UrlSafetyError) {
           // SSRF violations are permanent — do not retry, mark as failed.
           // This covers pre-flight rejection AND redirect-to-private (reason='redirect_blocked').
-          const message = `blocked by SSRF guard: ${safetyError.reason} — ${safetyError.message}`;
+          const message = `blocked by SSRF guard: ${safetyError.reason}`;
           await this.prisma.webhookDelivery.update({
             where: { id: deliveryId },
             data: {
@@ -119,11 +119,11 @@ export class WebhookService {
           return;
         }
         // Network errors, timeouts, etc. — retryable.
-        await this.scheduleRetry(deliveryId, delivery.attempts + 1, null, String(safetyError));
+        await this.scheduleRetry(deliveryId, delivery.attempts + 1, null, 'Transport error');
         return;
       }
 
-      const responseBody = await response.text().catch(() => '');
+      await response.body?.cancel().catch(() => {});
 
       if (response.ok) {
         await this.prisma.webhookDelivery.update({
@@ -131,16 +131,16 @@ export class WebhookService {
           data: {
             status: 'delivered',
             http_status: response.status,
-            response_body: responseBody.substring(0, 1000),
+            response_body: null,
             delivered_at: new Date(),
             attempts: delivery.attempts + 1,
           },
         });
       } else {
-        await this.scheduleRetry(deliveryId, delivery.attempts + 1, response.status, responseBody);
+        await this.scheduleRetry(deliveryId, delivery.attempts + 1, response.status, 'HTTP error');
       }
     } catch (error) {
-      await this.scheduleRetry(deliveryId, delivery.attempts + 1, null, String(error));
+      await this.scheduleRetry(deliveryId, delivery.attempts + 1, null, 'Delivery error');
     }
   }
 

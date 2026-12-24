@@ -166,38 +166,7 @@ export class TeamsService {
       },
     ];
 
-    if (config.bot_id && config.bot_secret) {
-      // Bot Framework mode — interactive buttons
-      const card = {
-        type: 'AdaptiveCard',
-        $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
-        version: '1.4',
-        body: cardBody,
-        actions: [
-          {
-            type: 'Action.Submit',
-            title: '\u{2705} Approve',
-            style: 'positive',
-            data: { action: 'approve', approval_id: approval.id },
-          },
-          {
-            type: 'Action.Submit',
-            title: '\u{274C} Deny',
-            style: 'destructive',
-            data: { action: 'deny', approval_id: approval.id },
-          },
-          {
-            type: 'Action.OpenUrl',
-            title: '\u{1F517} Full Details',
-            url: approval.dashboard_url,
-          },
-        ],
-      };
-
-      if (config.webhook_url) {
-        await this.sendCardViaWebhook(config.webhook_url, card);
-      }
-    } else if (config.webhook_url) {
+    if (config.webhook_url) {
       // Webhook-only mode — OpenUrl button
       const card = {
         type: 'AdaptiveCard',
@@ -323,7 +292,7 @@ export class TeamsService {
     });
 
     if (!response.ok) {
-      console.error(`[Teams] Failed to update message: ${response.status} ${await response.text()}`);
+      console.error('[Teams] Failed to update message');
     }
   }
 
@@ -344,14 +313,14 @@ export class TeamsService {
       });
 
       if (!response.ok) {
-        console.error(`[Teams] Failed to get Bot Framework token: ${response.status}`);
+        console.error('[Teams] Failed to get Bot Framework token');
         return null;
       }
 
       const data = await response.json() as { access_token?: string };
       return data.access_token ?? null;
     } catch (error) {
-      console.error('[Teams] Token error:', error);
+      console.error('[Teams] Token error');
       return null;
     }
   }
@@ -375,8 +344,7 @@ export class TeamsService {
     });
 
     if (!response.ok) {
-      const error = await response.text();
-      console.error(`[Teams] Failed to send card: ${response.status} ${error}`);
+      console.error('[Teams] Failed to send card');
     }
   }
 }

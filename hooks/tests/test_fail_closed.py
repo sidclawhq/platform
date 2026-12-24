@@ -127,8 +127,8 @@ class TestHookFailsClosed:
         assert proc.returncode == 2, f"crash exited {proc.returncode} (non-blocking), stderr={proc.stderr}"
         assert "crashed" in proc.stderr.lower()
 
-    def test_crash_in_observe_mode_does_not_block(self, tmp_path):
-        """Observe mode's contract is 'never block' — that must still hold."""
+    def test_crash_in_legacy_observe_mode_still_blocks(self, tmp_path):
+        """The former observe flag must not release a governed action on error."""
         shim = tmp_path / "crash_observe.py"
         shim.write_text(
             "import sys\n"
@@ -146,7 +146,8 @@ class TestHookFailsClosed:
             text=True,
             env={**_CLEAN_ENV, **BASE_ENV, "SIDCLAW_HOOK_MODE": "observe"},
         )
-        assert proc.returncode == 0
+        assert proc.returncode == 2
+        assert "crashed" in proc.stderr.lower()
 
     @pytest.mark.parametrize("value", ["", "   ", ",,,", "bogus_category", "execution,not_a_category"])
     def test_bad_governed_categories_blocks(self, value):

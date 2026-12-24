@@ -154,7 +154,7 @@ client = SidClaw(
 | `agents:lifecycle` | Suspend, revoke, reactivate agents |
 | `policies:read` / `policies:write` | Read / create, edit and delete policies |
 | `traces:read` / `traces:write` | Read traces / record outcomes and telemetry |
-| `approvals:read` / `approvals:write` | Read approvals / approve and deny |
+| `approvals:read` | Read approval requests. Live decisions require a human session, even for wildcard keys. |
 | `admin` | Full access including key management |
 
 See [Authentication — API Key Scopes](/docs/api-reference/auth#api-key-scopes) for the endpoint-by-endpoint mapping.

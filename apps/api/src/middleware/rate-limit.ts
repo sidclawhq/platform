@@ -117,7 +117,7 @@ export class RedisRateLimiter implements RateLimiter {
     } catch (error) {
       if (now - this.lastErrorLogAt >= 60) {
         this.lastErrorLogAt = now;
-        console.error('Rate limiter: Redis unavailable, using in-memory fallback:', error instanceof Error ? error.message : error);
+        console.error('Rate limiter: Redis unavailable, using in-memory fallback');
       }
       return this.fallback.check(key, limit, windowSeconds);
     }

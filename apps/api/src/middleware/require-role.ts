@@ -12,8 +12,11 @@ type Role = 'admin' | 'reviewer' | 'viewer';
  */
 export function requireRole(...roles: Role[]) {
   return async (request: FastifyRequest, _reply: FastifyReply) => {
-    // Skip role check for API key auth (no userRole set)
-    if (!request.userRole) return;
+    // Only a key already authorized for this operation has both attributes.
+    if (request.apiKeyId && request.apiKeyScopes?.length && !request.userId) return;
+    if (!request.userId || !request.userRole || request.apiKeyId) {
+      throw new ForbiddenError('Authenticated workspace role required');
+    }
 
     if (!roles.includes(request.userRole as Role)) {
       throw new ForbiddenError(

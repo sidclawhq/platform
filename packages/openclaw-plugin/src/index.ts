@@ -272,6 +272,21 @@ export function createSidClawPlugin(config: PluginConfig): SidClawPlugin {
           },
         });
 
+        if (mode !== 'observe' && result.decision !== 'allow') {
+          if (result.decision !== 'approval_required' || !result.approval_request_id || !result.trace_id) {
+            return { abort: true, reason: result.reason ?? 'No valid governance decision' };
+          }
+          // An OpenClaw prompt is informational. Only a verified server claim
+          // for this specific call authorizes forwarding.
+          const options = { timeout: 300_000, traceId: result.trace_id, ...(agentId ? { agentId } : {}) };
+          const receipt = await client.waitForApproval(result.approval_request_id, options);
+          if (receipt.status !== 'approved' || receipt.id !== result.approval_request_id ||
+              !('claimed' in receipt) || receipt.claimed !== true ||
+              !('trace_id' in receipt) || receipt.trace_id !== result.trace_id) {
+            return { abort: true, reason: 'Independent approval not claimed. Review: ' + approvalUrl(result.approval_request_id) };
+          }
+        }
+
         if (result.trace_id && ctx.tool_call_id) {
           sessionMap(sessionKey(ctx)).set(ctx.tool_call_id, {
             trace_id: result.trace_id,
@@ -280,28 +295,8 @@ export function createSidClawPlugin(config: PluginConfig): SidClawPlugin {
           });
         }
 
-        if (mode === 'observe') return;
-
-        if (result.decision === 'deny') {
-          return {
-            abort: true,
-            reason: result.reason ?? 'SidClaw policy denied this tool call',
-          };
-        }
-
-        if (result.decision === 'approval_required') {
-          return {
-            requireApproval: {
-              reason: result.reason ?? 'SidClaw requires human approval for this tool call',
-              url: approvalUrl(result.approval_request_id ?? null),
-              ...(result.approval_request_id
-                ? { approval_request_id: result.approval_request_id }
-                : {}),
-            },
-          };
-        }
       } catch (err) {
-        if (mode === 'enforce') {
+        if (mode !== 'observe') {
           return {
             abort: true,
             reason: `SidClaw unreachable: ${err instanceof Error ? err.message : String(err)}`,

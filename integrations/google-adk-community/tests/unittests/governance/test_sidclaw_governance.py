@@ -61,6 +61,9 @@ class FakeApprovalStatus:
       decision_note: Optional[str] = None,
   ):
     self.status = status
+    self.id = "apr_123"
+    self.trace_id = "trc_test123"
+    self.claimed = status == "approved"
     self.approver_name = approver_name
     self.decision_note = decision_note
 
@@ -327,8 +330,8 @@ class TestBeforeToolErrors:
     assert "error" in result
 
   @pytest.mark.asyncio
-  async def test_evaluate_failure_fails_open_when_configured(self):
-    """With fail_open=True, tool proceeds on SidClaw failure."""
+  async def test_evaluate_failure_stays_closed_with_legacy_config(self):
+    """Governed tools remain blocked when a legacy fail_open flag is set."""
     client = _make_client()
     client.evaluate = AsyncMock(
         side_effect=Exception("connection refused")
@@ -342,7 +345,8 @@ class TestBeforeToolErrors:
         _make_tool(), {}, _make_tool_context()
     )
 
-    assert result is None  # Fail-open
+    assert result is not None
+    assert "error" in result
 
   @pytest.mark.asyncio
   async def test_approval_request_id_none_returns_error(self):

@@ -171,7 +171,7 @@ Scopes control which API endpoints a key can access. The `admin` scope grants ac
 | `traces:read` | `GET /traces`, `GET /traces/:id`, `GET /traces/:id/verify`, `GET /traces/export` |
 | `traces:write` | `POST /traces/:traceId/outcome`, `PATCH /traces/:traceId/telemetry` |
 | `approvals:read` | `GET /approvals`, `GET /approvals/:id`, `GET /approvals/:id/status`, `GET /approvals/count` |
-| `approvals:write` | `POST /approvals/:id/approve`, `POST /approvals/:id/deny` |
+| `approvals:write` | Legacy scope. Live decisions require a human session, even for wildcard keys. |
 | `admin` | All endpoints (including webhook management, API key management, users, billing) |
 
 ### Scope Resolution
@@ -195,7 +195,9 @@ When an API key makes a request:
 
 ## Session Authentication (Dashboard)
 
-Dashboard users authenticate via OIDC SSO. After login, the API sets a `session` cookie that authenticates subsequent requests.
+Dashboard users can sign in with email and password or a configured provider. [OIDC](/docs/enterprise/sso) requires a verified email and an existing, issuer-bound membership. Google requires a verified email. GitHub requires a verified primary email. Provider sign-in cannot attach a new identity to an existing account by email alone.
+
+The API sets an HTTP-only session cookie. Production cookies require HTTPS. The server checks that the session still belongs to the member's current workspace. Use the server-issued `X-Request-ID` response header when contacting support. Omit credentials and callback addresses.
 
 ### CSRF Protection
 
@@ -214,19 +216,17 @@ Session users have a role that determines their access level:
 
 | Role | Capabilities |
 |---|---|
-| `admin` | Full access: agent CRUD, policy CRUD, approval decisions, webhook management, API key management, settings |
-| `reviewer` | View everything, approve/deny approvals, export traces |
-| `viewer` | Read-only access to all resources |
+| `admin` | Manage agents, policies, webhooks, keys and settings. Review subject to independence checks. |
+| `reviewer` | View workspace activity, test policies, review eligible requests and export traces |
+| `viewer` | Read agents, policies, approvals, traces and dashboard activity |
 
 Role enforcement only applies to session-authenticated users. API keys use scope-based access control instead.
 
 ---
 
-## Development Bypass
+## Local development sessions
 
-When running with `NODE_ENV=development`, API key and session checks are skipped entirely. This is useful for local development and testing.
-
-The development bypass is controlled in the auth middleware and is never available in production. Endpoints that require specific roles still enforce role checks against the session user if present.
+Development and test builds include a local sign-in helper that creates an administrator session using seeded data. Only use it on an isolated development system. Protected API operations still require credentials and enforce their role or scope policy. Production builds omit the helper when `NODE_ENV=production`.
 
 ---
 

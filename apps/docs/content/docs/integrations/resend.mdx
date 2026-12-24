@@ -7,7 +7,7 @@ description: Email notifications for approval requests via Resend. Reviewers rec
 
 SidClaw sends email notifications when an agent action requires human approval. Emails are delivered via [Resend](https://resend.com) and include the full context of the request — agent name, operation, target integration, data classification, risk level, and the policy rationale — with a direct link to the dashboard for approval.
 
-Unlike Slack, Teams, and Telegram integrations, email notifications do not support inline approve/deny. Reviewers click through to the dashboard to make their decision.
+Like Slack, Teams and Telegram, email notifications do not support inline approve/deny. Reviewers click through to the dashboard to make their decision.
 
 ## How it works
 
@@ -110,7 +110,7 @@ Email delivery is fire-and-forget — it never blocks or slows down the primary 
 
 - The error is logged server-side
 - The approval request is still created normally
-- Reviewers can still approve/deny via the dashboard, Slack, Teams, or Telegram
+- Reviewers can still approve/deny via the signed-in dashboard
 
 ## Troubleshooting
 

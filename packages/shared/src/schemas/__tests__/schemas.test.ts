@@ -205,8 +205,9 @@ describe('ApprovalDecisionSchema', () => {
     expect(ApprovalDecisionSchema.parse(decision)).toEqual(decision);
   });
 
-  it('rejects missing approver_name', () => {
-    expect(() => ApprovalDecisionSchema.parse({})).toThrow();
+  it('allows the session to supply reviewer identity and rejects blank legacy labels', () => {
+    expect(ApprovalDecisionSchema.parse({})).toEqual({});
+    expect(() => ApprovalDecisionSchema.parse({ approver_name: '' })).toThrow();
   });
 });
 

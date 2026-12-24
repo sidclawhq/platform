@@ -19,7 +19,7 @@ export class EmailService {
 
   async send(message: EmailMessage): Promise<void> {
     if (this.provider === 'none') {
-      logger.info({ to: message.to, subject: message.subject }, 'Email skipped (no provider)');
+      logger.info('Email skipped (no provider)');
       return;
     }
 

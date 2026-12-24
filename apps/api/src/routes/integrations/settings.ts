@@ -145,7 +145,7 @@ export async function integrationSettingsRoutes(app: FastifyInstance) {
         body.telegram.bot_token,
         `${apiBaseUrl}/api/v1/integrations/telegram/webhook`,
         webhookSecret,
-      ).catch(err => console.error('[Telegram webhook registration error]', err)));
+      ).catch(() => request.log.error('Telegram webhook registration error')));
     }
 
     return reply.send({ data: formatIntegrations(merged) });
@@ -195,7 +195,7 @@ export async function integrationSettingsRoutes(app: FastifyInstance) {
 
       return reply.send({ success: true, message: `Test notification sent to ${provider}` });
     } catch (err) {
-      console.error(`[Integration test] ${provider} error:`, err);
+      request.log.error('Integration test failed');
       return reply.status(502).send({
         error: 'integration_error',
         message: `Failed to send test notification to ${provider}`,

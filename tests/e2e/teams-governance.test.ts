@@ -2,7 +2,7 @@
  * E2E tests for Microsoft Teams governance integration.
  *
  * Tests the full flow: agent evaluates action -> approval_required ->
- * Teams notification sent -> callback approves/denies -> audit trace complete.
+ * Teams notification sent -> callback rejected -> dashboard decides -> audit trace complete.
  *
  * Uses a mock Teams server to capture webhook calls and the real SidClaw API (test DB).
  *
@@ -62,7 +62,7 @@ describe('Teams Governance E2E', () => {
     mockServer.reset();
   });
 
-  it('full approval flow: evaluate -> Teams notification -> approve via callback -> trace complete', async () => {
+  it('full approval flow: evaluate -> Teams notification -> approve in dashboard -> trace complete', async () => {
     const client = createSDKClient(testData.rawApiKey, testData.commsAgent.id);
 
     // 1. Evaluate an action that triggers approval_required
@@ -119,25 +119,37 @@ describe('Teams Governance E2E', () => {
       body: rawBody,
     });
 
-    expect(callbackResponse.status).toBe(200);
+    expect(callbackResponse.status).toBe(403);
+    expect((await prisma.approvalRequest.findUniqueOrThrow({ where: { id: approvalId } })).status).toBe('pending');
+    const review = await fetch(`${TEST_API_URL}/api/v1/approvals/${approvalId}/approve`, {
+      method: 'POST',
+      headers: testData.reviewerHeaders,
+      body: JSON.stringify({ decision_note: 'Dashboard review after Teams notification' }),
+    });
+    expect(review.status).toBe(200);
 
     // 5. Verify the approval was processed
     const approval = await prisma.approvalRequest.findUnique({
       where: { id: approvalId },
     });
     expect(approval?.status).toBe('approved');
-    expect(approval?.approver_name).toBe('E2E Teams Reviewer');
-    expect(approval?.decision_note).toBe('Approved via Microsoft Teams');
+    expect(approval?.approver_name).toBe(testData.reviewer.name);
+    expect(approval?.reviewer_user_id).toBe(testData.reviewer.id);
+    expect(approval?.decision_note).toBe('Dashboard review after Teams notification');
 
-    // 6. Verify the audit trace is complete
+    // 6. Only the original client can claim the decision and record execution.
+    const grant = await client.waitForApproval(approvalId, { traceId: result.trace_id });
+    expect(grant.status).toBe('approved');
+    await client.recordOutcome(result.trace_id, { status: 'success' });
     const trace = await prisma.auditTrace.findFirst({
-      where: { approval_request_id: approvalId },
+      where: { id: result.trace_id },
     });
     expect(trace).toBeDefined();
-    expect(trace?.final_decision).toBe('approved');
+    expect(approval?.trace_id).toBe(result.trace_id);
+    expect(trace?.final_outcome).toBe('completed_with_approval');
   });
 
-  it('deny flow: evaluate -> Teams notification -> deny via callback', async () => {
+  it('deny flow: evaluate -> Teams notification -> deny in dashboard', async () => {
     const client = createSDKClient(testData.rawApiKey, testData.caseAgent.id);
 
     const result = await client.evaluate({
@@ -174,13 +186,21 @@ describe('Teams Governance E2E', () => {
       body: rawBody,
     });
 
-    expect(callbackResponse.status).toBe(200);
+    expect(callbackResponse.status).toBe(403);
+    expect((await prisma.approvalRequest.findUniqueOrThrow({ where: { id: approvalId } })).status).toBe('pending');
+    const review = await fetch(`${TEST_API_URL}/api/v1/approvals/${approvalId}/deny`, {
+      method: 'POST',
+      headers: testData.reviewerHeaders,
+      body: JSON.stringify({ decision_note: 'Dashboard review after Teams notification' }),
+    });
+    expect(review.status).toBe(200);
 
     const approval = await prisma.approvalRequest.findUnique({
       where: { id: approvalId },
     });
     expect(approval?.status).toBe('denied');
-    expect(approval?.approver_name).toBe('E2E Teams Denier');
-    expect(approval?.decision_note).toBe('Denied via Microsoft Teams');
+    expect(approval?.approver_name).toBe(testData.reviewer.name);
+    expect(approval?.reviewer_user_id).toBe(testData.reviewer.id);
+    expect(approval?.decision_note).toBe('Dashboard review after Teams notification');
   });
 });

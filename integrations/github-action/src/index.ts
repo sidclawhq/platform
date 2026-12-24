@@ -11,7 +11,8 @@ interface EvaluateResponse {
 
 interface ApprovalStatusResponse {
   id: string;
-  status: 'pending' | 'approved' | 'denied' | 'expired';
+  status: 'pending' | 'ready_to_claim' | 'approved' | 'denied' | 'expired';
+  trace_id: string;
   decided_at: string | null;
   approver_name: string | null;
   decision_note: string | null;
@@ -25,6 +26,7 @@ async function apiRequest(
 ): Promise<Response> {
   const response = await fetch(url, {
     method,
+    redirect: 'error',
     headers: {
       'Authorization': `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
@@ -48,7 +50,8 @@ async function createApprovalCheckRun(
     repo: github.context.repo.repo,
     name: 'SidClaw Governance',
     head_sha: github.context.sha,
-    status: 'in_progress',
+    status: 'completed',
+    conclusion: 'neutral',
     external_id: decision.approval_request_id!,
     output: {
       title: 'Approval Required',
@@ -59,23 +62,11 @@ async function createApprovalCheckRun(
         '',
         `**Reason:** ${decision.reason}`,
         '',
-        `Approve or deny this action using the buttons below, or visit the [SidClaw Dashboard](https://app.sidclaw.com/dashboard/approvals).`,
+        `Review this action in the [SidClaw Dashboard](https://app.sidclaw.com/dashboard/approvals).`,
         '',
         `Trace ID: \`${decision.trace_id}\``,
       ].join('\n'),
     },
-    actions: [
-      {
-        label: 'Approve',
-        description: 'Allow this agent action to proceed',
-        identifier: 'approve',
-      },
-      {
-        label: 'Deny',
-        description: 'Block this agent action',
-        identifier: 'deny',
-      },
-    ],
   });
 }
 
@@ -83,15 +74,18 @@ async function waitForApproval(
   apiUrl: string,
   apiKey: string,
   approvalRequestId: string,
+  agentId: string,
+  traceId: string,
   timeoutMs: number,
 ): Promise<ApprovalStatusResponse> {
   const start = Date.now();
   const pollInterval = 3000;
+  const path = `${apiUrl}/api/v1/approvals/${encodeURIComponent(approvalRequestId)}`;
 
   while (Date.now() - start < timeoutMs) {
     const response = await apiRequest(
       'GET',
-      `${apiUrl}/api/v1/approvals/${approvalRequestId}/status`,
+      `${path}/status`,
       apiKey,
     );
 
@@ -101,14 +95,29 @@ async function waitForApproval(
 
     const status = (await response.json()) as ApprovalStatusResponse;
 
-    if (status.status === 'approved' || status.status === 'denied') {
-      return status;
+    if (status.status === 'denied') return status;
+    if (status.status === 'ready_to_claim') {
+      if (status.id !== approvalRequestId || status.trace_id !== traceId || Date.now() - start >= timeoutMs) {
+        throw new Error('No current approval for this evaluation');
+      }
+      const claim = await apiRequest('POST', `${path}/claim`, apiKey, {
+        agent_id: agentId,
+        trace_id: traceId,
+      });
+      if (claim.status !== 200) throw new Error('Execution claim unavailable');
+      const receipt = await claim.json() as ApprovalStatusResponse & { claimed: boolean };
+      if (receipt.id !== approvalRequestId || receipt.trace_id !== traceId ||
+          receipt.claimed !== true || receipt.status !== 'approved' || Date.now() - start >= timeoutMs) {
+        throw new Error('Execution claim not confirmed');
+      }
+      return receipt;
     }
 
     if (status.status === 'expired') {
       throw new Error('Approval request expired');
     }
 
+    if (status.status !== 'pending') throw new Error('Unexpected approval status');
     await new Promise(resolve => setTimeout(resolve, pollInterval));
   }
 
@@ -165,36 +174,36 @@ async function run(): Promise<void> {
       return;
     }
 
-    // approval_required
+    if (decision.decision !== 'approval_required' || !decision.approval_request_id || !decision.trace_id) {
+      throw new Error('Missing or invalid governance decision');
+    }
     core.setOutput('approval-id', decision.approval_request_id);
     core.info(`Approval required: ${decision.reason}`);
     core.info(`  Approval ID: ${decision.approval_request_id}`);
     core.info(`  Dashboard: https://app.sidclaw.com/dashboard/approvals`);
 
-    // Create a GitHub Check Run with approve/deny buttons
+    // Create a GitHub Check Run for information only
     try {
       await createApprovalCheckRun(decision, { operation, targetIntegration });
-      core.info('  Check run created with approve/deny buttons');
+      core.info('  Check run created for information only');
     } catch (err) {
       core.warning(`Could not create check run: ${err instanceof Error ? err.message : String(err)}`);
     }
 
     if (shouldWaitForApproval) {
       core.info(`  Waiting for approval (timeout: ${timeout / 1000}s)...`);
-      const result = await waitForApproval(apiUrl, apiKey, decision.approval_request_id!, timeout);
+      const result = await waitForApproval(apiUrl, apiKey, decision.approval_request_id, agentId, decision.trace_id, timeout);
 
       if (result.status === 'approved') {
-        core.info(`Approved by ${result.approver_name}`);
-      } else if (result.status === 'denied') {
+        core.info('Independent approval claimed.');
+      } else {
         core.setFailed(`Denied by ${result.approver_name}: ${result.decision_note ?? ''}`);
       }
     } else {
-      core.warning('Approval required but wait-for-approval is false. Workflow will continue.');
+      core.setFailed('Approval required. Enable wait-for-approval to claim execution.');
     }
   } catch (error) {
-    if (error instanceof Error) {
-      core.setFailed(error.message);
-    }
+    core.setFailed(error instanceof Error ? error.message : 'SidClaw governance failed');
   }
 }
 

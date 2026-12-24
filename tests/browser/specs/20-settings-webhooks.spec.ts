@@ -1,5 +1,4 @@
 import { test, expect } from '@playwright/test';
-import { selectors } from '../helpers/selectors';
 
 test.use({ storageState: 'tests/browser/.auth/admin.json' });
 
@@ -22,7 +21,8 @@ test.describe('Settings — Webhooks', () => {
 
     // Fill in the webhook URL
     const urlInput = modal.locator('input[type="text"]').first();
-    await urlInput.fill('https://httpbin.org/post');
+    // Exercise real registration under the local development policy without external DNS.
+    await urlInput.fill('http://localhost:4000/browser-test-webhook');
 
     // Select at least one event — click the "Approvals" category to select all approval events
     const approvalsCategory = modal.locator('button', { hasText: 'Approvals' });
@@ -43,9 +43,8 @@ test.describe('Settings — Webhooks', () => {
     // The secret value should be displayed in a code element
     const secretCode = secretDialog.locator('code');
     await expect(secretCode).toBeVisible();
-    const secretText = await secretCode.textContent();
-    expect(secretText).toBeTruthy();
-    expect(secretText!.length).toBeGreaterThan(10);
+    // Return only a boolean from the browser, never the credential itself.
+    await expect.poll(() => secretCode.evaluate(node => (node.textContent?.trim().length ?? 0) > 10)).toBe(true);
 
     // Close the dialog
     const doneButton = secretDialog.locator('button', { hasText: 'Done' });

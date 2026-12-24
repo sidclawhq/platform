@@ -63,6 +63,7 @@ const result = await client.evaluate({
 if (result.decision === 'approval_required') {
   try {
     const approval = await client.waitForApproval(result.approval_request_id!, {
+      traceId: result.trace_id,
       timeout: 600_000,    // Wait up to 10 minutes
       pollInterval: 5_000, // Check every 5 seconds
     });
@@ -96,12 +97,15 @@ if (result.decision === 'approval_required') {
 
 ## Behavior
 
+Use the same client and initiating credential that evaluated the action. The TypeScript and Python wait methods consume one execution claim. Use a plain status read for monitoring. After a timeout, lost claim response or conflicting result, stop and reconcile the trace. Never repeat the external effect based on a historical approval.
+
 The method polls `GET /api/v1/approvals/{id}/status` at the configured interval.
 
-- **`approved` or `denied`**: Resolves immediately with the `ApprovalStatusResponse`.
-- **`expired`**: Throws `ApprovalExpiredError`. This happens when the server-side expiry (configured in your tenant settings) is reached before a reviewer acts.
+- **`ready_to_claim`** — The SDK claims the original agent and trace once. Only a confirmed claim resolves as `approved`.
+- **`denied`** — Resolves with the denial.
+- **`expired`**: Throws `ApprovalExpiredError`. The request may have expired, already been consumed or lack current independent review evidence.
 - **`pending`**: Continues polling until the timeout is reached.
-- **Timeout reached**: Throws `ApprovalTimeoutError`. The approval request remains `pending` on the server -- a reviewer can still act on it later.
+- **Timeout reached**: Throws `ApprovalTimeoutError`. Check the current state before taking further action.
 
 ## Notes
 

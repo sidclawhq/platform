@@ -142,7 +142,7 @@ export default function IntegrationsPage() {
       <div>
         <h1 className="text-lg font-medium text-foreground">Chat Integrations</h1>
         <p className="mt-1 text-sm text-text-secondary">
-          Get approval notifications with Approve/Deny buttons directly in your team&apos;s chat.
+          Receive notifications in chat. Reviewers must sign in to the dashboard to approve or deny live requests.
         </p>
       </div>
 
@@ -167,7 +167,7 @@ export default function IntegrationsPage() {
 
           <div className="mt-4 space-y-3">
             <p className="text-xs text-text-muted">
-              For interactive Approve/Deny buttons, provide a Bot Token + Channel ID.
+              For Slack notifications, provide a Bot Token and Channel ID.
               For simple notifications, use a Webhook URL instead.
             </p>
 
@@ -225,11 +225,8 @@ export default function IntegrationsPage() {
                 <a href="https://api.slack.com/apps" target="_blank" rel="noopener noreferrer" className="text-accent-blue hover:underline">
                   api.slack.com/apps
                 </a>
-                , add bot scopes: <code className="text-xs font-mono bg-surface-2 px-1 rounded">chat:write</code>, and set the Interactivity Request URL to:
+                , add bot scopes: <code className="text-xs font-mono bg-surface-2 px-1 rounded">chat:write</code>.
               </p>
-              <code className="mt-1 block text-xs font-mono bg-surface-2 px-2 py-1 rounded text-text-secondary select-all">
-                https://api.sidclaw.com/api/v1/integrations/slack/actions
-              </code>
             </div>
           </div>
 
@@ -300,7 +297,7 @@ export default function IntegrationsPage() {
                 type="password"
                 value={telegram.webhook_secret}
                 onChange={e => setTelegram(s => ({ ...s, webhook_secret: e.target.value }))}
-                placeholder="Required for interactive Approve/Deny buttons"
+                placeholder="Webhook verification secret"
                 className="w-full rounded border border-border bg-surface-0 px-3 py-1.5 text-sm text-foreground placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-foreground/20"
               />
               <p className="mt-1 text-xs text-text-muted">Passed as <code className="text-xs font-mono">secret_token</code> to Telegram&apos;s setWebhook API. Required for verifying incoming callbacks.</p>
@@ -371,7 +368,7 @@ export default function IntegrationsPage() {
             </div>
 
             <div className="border-t border-border pt-3">
-              <p className="text-xs text-text-muted mb-2">For interactive Approve/Deny buttons, also provide Bot Framework credentials:</p>
+              <p className="text-xs text-text-muted mb-2">For bot notifications, provide Bot Framework credentials.</p>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs text-text-secondary mb-1">Bot App ID</label>
@@ -402,11 +399,8 @@ export default function IntegrationsPage() {
                 <a href="https://dev.botframework.com/bots/new" target="_blank" rel="noopener noreferrer" className="text-accent-blue hover:underline">
                   dev.botframework.com
                 </a>
-                {' '}for interactive buttons. Set the messaging endpoint to:
+                {' '}for bot notifications.
               </p>
-              <code className="mt-1 block text-xs font-mono bg-surface-2 px-2 py-1 rounded text-text-secondary select-all">
-                https://api.sidclaw.com/api/v1/integrations/teams/callback
-              </code>
             </div>
           </div>
 

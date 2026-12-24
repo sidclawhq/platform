@@ -44,6 +44,7 @@ function setInputs(inputs: Record<string, string>) {
 describe('SidClaw Governance Action', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.unstubAllEnvs();
     delete process.env.GITHUB_TOKEN;
   });
 
@@ -118,6 +119,7 @@ describe('SidClaw Governance Action', () => {
     setInputs(defaultInputs);
     process.env.GITHUB_TOKEN = 'gh-token';
 
+    vi.stubEnv('GITHUB_TOKEN', 'mock');
     const mockChecksCreate = vi.fn().mockResolvedValue({});
     const { getOctokit } = await import('@actions/github');
     (getOctokit as any).mockReturnValue({
@@ -136,15 +138,24 @@ describe('SidClaw Governance Action', () => {
       }),
     });
 
-    // Second call: approval status returns approved
+    // Polling only confirms readiness. A separate claim releases the workflow.
     mockFetch.mockResolvedValueOnce({
       ok: true,
       json: () => Promise.resolve({
         id: 'appr-003',
-        status: 'approved',
+        status: 'ready_to_claim',
+        trace_id: 'trace-003',
         decided_at: '2026-03-23T12:00:00Z',
         approver_name: 'reviewer',
         decision_note: 'Looks good',
+      }),
+    });
+
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({
+        id: 'appr-003', trace_id: 'trace-003', status: 'approved', claimed: true,
       }),
     });
 
@@ -166,6 +177,17 @@ describe('SidClaw Governance Action', () => {
     global.fetch = mockFetch;
     await import('../src/index.js');
 
+    await vi.waitFor(() => expect(mockCore.info).toHaveBeenCalledWith('Independent approval claimed.'));
+    expect(mockChecksCreate).toHaveBeenCalledTimes(1);
+    const check = mockChecksCreate.mock.calls[0][0];
+    expect(check).toMatchObject({ conclusion: 'neutral', status: 'completed', external_id: 'appr-003' });
+    expect(check).not.toHaveProperty('actions');
+    expect(mockCore.setFailed).not.toHaveBeenCalled();
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+    expect(mockFetch).toHaveBeenLastCalledWith(
+      expect.stringMatching(/approvals\/appr-003\/claim$/),
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ agent_id: 'agent-001', trace_id: 'trace-003' }) }),
+    );
     expect(mockCore.setOutput).toHaveBeenCalledWith('decision', 'approval_required');
     expect(mockCore.setOutput).toHaveBeenCalledWith('approval-id', 'appr-003');
   });
@@ -205,7 +227,7 @@ describe('SidClaw Governance Action', () => {
     expect(callBody.context.github_sha).toBe('abc123');
   });
 
-  it('skips wait when wait-for-approval is false', async () => {
+  it('fails without polling when wait-for-approval is false', async () => {
     setInputs({ ...defaultInputs, 'wait-for-approval': 'false' });
     mockFetch.mockResolvedValueOnce({
       ok: true,
@@ -234,9 +256,9 @@ describe('SidClaw Governance Action', () => {
     global.fetch = mockFetch;
     await import('../src/index.js');
 
-    expect(mockCore.warning).toHaveBeenCalledWith(
-      expect.stringContaining('wait-for-approval is false')
-    );
-    expect(mockCore.setFailed).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(mockCore.setFailed).toHaveBeenCalledWith(
+      expect.stringContaining('Enable wait-for-approval')
+    ));
+    expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 });

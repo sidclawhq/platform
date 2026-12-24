@@ -42,17 +42,20 @@ test.describe('Login Flow', () => {
     await loginAsNewUser(page, 'Login Test User', email, password);
     expect(page.url()).toContain('/dashboard');
 
-    // Step 2: Clear cookies to simulate logout, then login
-    await page.context().clearCookies();
-    await page.goto('/login');
+    // Stop the signup dashboard's pending navigation before starting login.
+    const context = page.context();
+    await page.close();
+    await context.clearCookies();
+    const loginPage = await context.newPage();
+    await loginPage.goto('/login');
 
-    await page.fill(selectors.auth.emailInput, email);
-    await page.fill(selectors.auth.passwordInput, password);
-    await page.click(selectors.auth.submitButton);
+    await loginPage.fill(selectors.auth.emailInput, email);
+    await loginPage.fill(selectors.auth.passwordInput, password);
+    await loginPage.click(selectors.auth.submitButton);
 
     // Should redirect to dashboard
-    await page.waitForURL('**/dashboard**', { timeout: 15000 });
-    expect(page.url()).toContain('/dashboard');
+    await loginPage.waitForURL('**/dashboard**', { timeout: 15000 });
+    expect(loginPage.url()).toContain('/dashboard');
   });
 
   test('unauthenticated access to /dashboard redirects to /login', async ({ browser }) => {

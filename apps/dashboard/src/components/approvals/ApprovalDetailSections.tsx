@@ -61,7 +61,7 @@ export function ApprovalDetailSections({ data }: { data: ApprovalDetailResponse 
         </h3>
         <div className="mt-3 space-y-1.5">
           <div className="text-sm text-foreground">
-            {data.agent.owner_name}{' '}
+            Current owner: {data.agent.owner_name}{' '}
             <span className="text-text-secondary">({data.agent.owner_role})</span>
           </div>
           <div className="text-sm text-text-secondary">
@@ -91,7 +91,7 @@ export function ApprovalDetailSections({ data }: { data: ApprovalDetailResponse 
             {data.policy_rule.rationale}
           </p>
           <div className="font-mono text-xs text-text-muted">
-            Policy v{data.policy_rule.policy_version}
+            Current policy v{data.policy_rule.policy_version}
           </div>
         </div>
       </section>
@@ -133,9 +133,9 @@ export function ApprovalDetailSections({ data }: { data: ApprovalDetailResponse 
             <span className="font-mono text-xs text-text-secondary">{data.trace_id}</span>
           </div>
           <div className="flex items-center gap-2">
-            <span className="text-xs text-text-muted">Policy version:</span>
+            <span className="text-xs text-text-muted">Policy at request:</span>
             <span className="font-mono text-xs text-text-secondary">
-              v{data.policy_rule.policy_version}
+              {data.policy_version_at_request ? `v${data.policy_version_at_request}` : 'Unknown'}
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -146,7 +146,9 @@ export function ApprovalDetailSections({ data }: { data: ApprovalDetailResponse 
           </div>
           <div className="flex items-center gap-2">
             <span className="text-xs text-text-muted">Separation of duties:</span>
-            <SodBadge check={data.separation_of_duties_check} />
+            {data.status === 'approved' && (!data.reviewer_user_id || !data.owner_user_id_at_request || data.separation_of_duties_check !== 'pass')
+              ? <span className="text-xs text-text-secondary">Historical decision · independent review unverified</span>
+              : <SodBadge check={data.separation_of_duties_check} />}
           </div>
         </div>
       </section>

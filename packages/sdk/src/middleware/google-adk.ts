@@ -108,7 +108,7 @@ async function evaluateGoogleADKGovernance(
   // decision === 'approval_required'
   const shouldWait = config?.waitForApproval ?? true;
 
-  if (!shouldWait || !decision.approval_request_id) {
+  if (decision.decision !== 'approval_required' || !shouldWait || !decision.approval_request_id || !decision.trace_id) {
     throw new ActionDeniedError(
       `Approval required: ${decision.reason}. Approval ID: ${decision.approval_request_id}`,
       decision.trace_id,
@@ -122,6 +122,7 @@ async function evaluateGoogleADKGovernance(
 
   try {
     const status = await client.waitForApproval(decision.approval_request_id, {
+      traceId: decision.trace_id,
       timeout: timeoutMs,
       pollInterval: pollIntervalMs,
     });

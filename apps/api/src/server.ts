@@ -37,6 +37,6 @@ try {
     process.on('SIGINT', () => gracefulShutdown('SIGINT'));
   }
 } catch (err) {
-  app.log.error(err);
+  app.log.error('API startup failed');
   process.exit(1);
 }

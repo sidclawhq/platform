@@ -67,13 +67,13 @@ export const SCOPE_METADATA: Record<ApiKeyScope, { label: string; description: s
   },
   'approvals:read': { label: 'Read approvals', description: 'List and view pending approval requests.' },
   'approvals:write': {
-    label: 'Approve / deny',
-    description: 'Decide approval requests. Required by the SidClaw CLI and any custom approver.',
+    label: 'Legacy approval scope (inactive)',
+    description: 'Decisions require a signed-in reviewer. This legacy scope grants no decision authority.',
     danger: true,
   },
   admin: {
     label: 'Admin (full access)',
-    description: 'Unrestricted access, including API keys, users, billing and webhooks. Avoid for agent runtime keys.',
+    description: 'Administrative API access. Human review and identity attestations still require a session.',
     danger: true,
   },
 };
@@ -88,9 +88,9 @@ export const SCOPE_PRESETS: Record<string, { label: string; description: string;
     scopes: ['evaluate', 'traces:read', 'traces:write', 'approvals:read', 'policies:read'],
   },
   approver: {
-    label: 'Approval client',
-    description: 'For the SidClaw CLI or a custom approver. Can decide approvals, nothing else.',
-    scopes: ['approvals:read', 'approvals:write'],
+    label: 'Approval monitor',
+    description: 'Monitor approval requests. Decisions require a signed-in reviewer.',
+    scopes: ['approvals:read'],
   },
   project_setup: {
     label: 'Project setup (short-lived)',

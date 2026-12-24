@@ -1,3 +1,7 @@
+import { useState } from 'react';
+import { api } from '@/lib/api-client';
+import { usePermissions } from '@/lib/permissions';
+import { OwnerSelect, type Owner } from './OwnerSelect';
 import { cn } from '@/lib/utils';
 import type { AgentDetail } from '@/lib/api-client';
 
@@ -27,9 +31,31 @@ function formatDate(iso: string | null): string {
 
 interface AgentOverviewSectionProps {
   agent: AgentDetail;
+  onUpdated: () => void;
 }
 
-export function AgentOverviewSection({ agent }: AgentOverviewSectionProps) {
+export function AgentOverviewSection({ agent, onUpdated }: AgentOverviewSectionProps) {
+  const { canManageAgents } = usePermissions();
+  const [owner, setOwner] = useState<Owner | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const readiness = agent.approval_readiness;
+
+  async function confirmOwner() {
+    if (!owner) return;
+    setSaving(true);
+    setError('');
+    try {
+      await api.patch(`/api/v1/agents/${agent.id}`, { owner_user_id: owner.id, owner_name: owner.name });
+      setOwner(null);
+      onUpdated();
+    } catch {
+      setError('Could not confirm ownership. Refresh the agent and try again.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <div className="bg-surface-1 border border-border rounded-lg p-5">
       <h2 className="text-xs font-medium uppercase tracking-wider text-text-muted mb-4">
@@ -52,6 +78,28 @@ export function AgentOverviewSection({ agent }: AgentOverviewSectionProps) {
         <Field label="Created">{formatDate(agent.created_at)}</Field>
         <Field label="Next Review">{formatDate(agent.next_review_date)}</Field>
       </dl>
+      <div className="mt-4 space-y-3 border-t border-border pt-3 text-sm text-text-secondary">
+        <h3 className="font-medium text-foreground">Independent review</h3>
+        <p>{!agent.owner_user_id || readiness?.owner_linked === false
+          ? 'Approval is blocked. Confirm the owner and verify their identity in Settings → Users. Then evaluate the action again.'
+          : !readiness ? 'Reviewer availability is unknown.'
+          : readiness.eligible_reviewers === 0 ? 'No independent reviewer available. Verify the registrant and another reviewer or admin in Settings → Users.'
+          : `Potential reviewers: ${readiness.eligible_reviewers}. Eligibility depends on the policy author and who initiated each request.`}</p>
+        {canManageAgents && (
+          <details>
+            <summary className="cursor-pointer">Confirm or change owner</summary>
+            <div className="mt-3 space-y-2">
+              <OwnerSelect registrantUserId={agent.registrant_user_id} value={owner} onChange={setOwner} />
+              <p className="text-xs">Verify this person is accountable for the agent. Reevaluate pending actions after an ownership change.</p>
+              <button type="button" disabled={!owner || saving} onClick={confirmOwner}
+                className="rounded bg-accent-blue px-3 py-2 text-white disabled:opacity-50">
+                {saving ? 'Saving…' : 'Confirm owner'}
+              </button>
+              {error && <p role="alert">{error}</p>}
+            </div>
+          </details>
+        )}
+      </div>
     </div>
   );
 }

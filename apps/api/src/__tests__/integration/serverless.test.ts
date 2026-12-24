@@ -107,7 +107,9 @@ describe('OAuth state', () => {
       data: { tenant_id: tenantId, email, name: 'U', role: 'admin', auth_provider: 'github', auth_provider_id: '1' },
     });
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) =>
-      Response.json(String(url).includes('access_token') ? { access_token: 't' } : { id: 1, name: 'U', login: 'u', email }));
+      Response.json(String(url).includes('access_token') ? { access_token: 't' }
+        : String(url).endsWith('/user/emails') ? [{ email, primary: true, verified: true }]
+        : { id: 1, name: 'U', login: 'u', email }));
     const login = await app.inject({ url: '/api/v1/auth/login/github?redirect_uri=%2Fdashboard%2Fagents' });
     const state = new URL(login.headers.location as string).searchParams.get('state');
     const cookie = String(login.headers['set-cookie']).split(';')[0]!;

@@ -4,6 +4,8 @@ import {
   destroyTestServer,
   cleanDatabase,
   seedTestData,
+  prepareReview,
+  attestedIdentity,
 } from '../../test-utils/test-server.js';
 import type { FastifyInstance } from 'fastify';
 import type { PrismaClient } from '../../generated/prisma/index.js';
@@ -42,8 +44,11 @@ async function createUserWithSession(
   csrfToken: string;
   headers: (method?: string) => Record<string, string>;
 }> {
+  const id = randomUUID();
   const user = await prisma.user.create({
     data: {
+      id,
+      ...attestedIdentity(id),
       tenant_id: testData.tenant.id,
       email: email ?? `${role}-${randomUUID().slice(0, 8)}@test.com`,
       name: `Test ${role.charAt(0).toUpperCase() + role.slice(1)}`,
@@ -107,11 +112,12 @@ async function createAdminSession() {
 
 /** Creates an approval request for testing approve/deny */
 async function createPendingApproval(): Promise<string> {
-  // Need a policy rule and trace first
+  await prepareReview(prisma, testData);
   const policy = await prisma.policyRule.create({
     data: {
       tenant_id: testData.tenant.id,
       agent_id: testData.agent.id,
+      author_user_id: testData.user.id,
       policy_name: 'RBAC Test Policy',
       target_integration: 'database',
       operation: 'write',
@@ -144,6 +150,14 @@ async function createPendingApproval(): Promise<string> {
       trace_id: trace.id,
       agent_id: testData.agent.id,
       policy_rule_id: policy.id,
+      policy_version_at_request: policy.policy_version,
+      agent_revision_at_request: (await prisma.agent.findUniqueOrThrow({ where: { id: testData.agent.id } })).governance_revision,
+      owner_user_id_at_request: testData.user.id,
+      registrant_user_id_at_request: testData.user.id,
+      policy_author_user_id_at_request: testData.user.id,
+      initiator_user_id: testData.user.id,
+      independence_version: 1,
+      expires_at: new Date(Date.now() + 3600000),
       requested_operation: 'write',
       target_integration: 'database',
       resource_scope: 'all_tables',
@@ -254,7 +268,7 @@ describe('RBAC', () => {
         method: 'POST',
         url: `/api/v1/approvals/${approvalId}/approve`,
         headers: viewer.headers('POST'),
-        payload: { approver_name: 'Viewer' },
+        payload: {},
       });
       expect(res.statusCode).toBe(403);
     });
@@ -311,7 +325,7 @@ describe('RBAC', () => {
         method: 'POST',
         url: `/api/v1/approvals/${approvalId}/approve`,
         headers: reviewer.headers('POST'),
-        payload: { approver_name: 'Test Reviewer', decision_note: 'Looks good' },
+        payload: { decision_note: 'Looks good' },
       });
       expect(res.statusCode).toBe(200);
     });
@@ -323,7 +337,7 @@ describe('RBAC', () => {
         method: 'POST',
         url: `/api/v1/approvals/${approvalId}/deny`,
         headers: reviewer.headers('POST'),
-        payload: { approver_name: 'Test Reviewer', decision_note: 'Rejected' },
+        payload: { decision_note: 'Rejected' },
       });
       expect(res.statusCode).toBe(200);
     });
@@ -469,14 +483,14 @@ describe('RBAC', () => {
       expect(res.statusCode).toBe(200);
     });
 
-    it('can approve requests', async () => {
-      const admin = await createAdminSession();
+    it('can approve requests as an independent admin', async () => {
+      const admin = await createUserWithSession('admin');
       const approvalId = await createPendingApproval();
       const res = await app.inject({
         method: 'POST',
         url: `/api/v1/approvals/${approvalId}/approve`,
         headers: admin.headers('POST'),
-        payload: { approver_name: 'Admin User', decision_note: 'Admin approved' },
+        payload: { decision_note: 'Admin approved' },
       });
       expect(res.statusCode).toBe(200);
     });

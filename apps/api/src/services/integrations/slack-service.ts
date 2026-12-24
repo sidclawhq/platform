@@ -71,32 +71,6 @@ export class SlackService {
         elements: [
           {
             type: 'button',
-            text: { type: 'plain_text', text: '\u{2705} Approve', emoji: true },
-            style: 'primary',
-            action_id: 'approve_action',
-            value: approval.id,
-            confirm: {
-              title: { type: 'plain_text', text: 'Approve this action?' },
-              text: { type: 'mrkdwn', text: `Approve \`${approval.operation}\` by *${approval.agent_name}*?` },
-              confirm: { type: 'plain_text', text: 'Approve' },
-              deny: { type: 'plain_text', text: 'Cancel' },
-            },
-          },
-          {
-            type: 'button',
-            text: { type: 'plain_text', text: '\u{274C} Deny', emoji: true },
-            style: 'danger',
-            action_id: 'deny_action',
-            value: approval.id,
-            confirm: {
-              title: { type: 'plain_text', text: 'Deny this action?' },
-              text: { type: 'mrkdwn', text: `Deny \`${approval.operation}\` by *${approval.agent_name}*?` },
-              confirm: { type: 'plain_text', text: 'Deny' },
-              deny: { type: 'plain_text', text: 'Cancel' },
-            },
-          },
-          {
-            type: 'button',
             text: { type: 'plain_text', text: '\u{1F517} Dashboard', emoji: true },
             url: approval.dashboard_url,
             action_id: 'view_dashboard',
@@ -127,7 +101,7 @@ export class SlackService {
 
       const result = await response.json() as { ok: boolean; error?: string };
       if (!result.ok) {
-        console.error(`[Slack] Failed to send message: ${result.error ?? 'unknown error'}`);
+        console.error('[Slack] Failed to send message');
       }
     } else if (config.webhook_url) {
       await fetch(config.webhook_url, {
@@ -180,7 +154,7 @@ export class SlackService {
       });
       const result = await response.json() as { ok: boolean; error?: string };
       if (!result.ok) {
-        console.error(`[Slack] Failed to send test message: ${result.error ?? 'unknown error'}`);
+        console.error('[Slack] Failed to send test message');
       }
     } else if (config.webhook_url) {
       await fetch(config.webhook_url, {

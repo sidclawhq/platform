@@ -20,14 +20,16 @@ export async function expireApprovals(): Promise<void> {
   `;
 
   for (const approval of expired) {
-    await prisma.$transaction(async (tx) => {
+    const changed = await prisma.$transaction(async (tx) => {
       const integrity = new IntegrityService(tx as unknown as PrismaClient);
 
       // Update approval status
-      await tx.approvalRequest.update({
-        where: { id: approval.id },
+      const expired = await tx.approvalRequest.updateMany({
+        where: { id: approval.id, tenant_id: approval.tenant_id, status: 'pending', expires_at: { lt: new Date() } },
         data: { status: 'expired', decided_at: new Date() },
       });
+
+      if (!expired.count) return false;
 
       // Lock trace for hash chain serialization
       await tx.$queryRaw`SELECT id FROM "AuditTrace" WHERE id = ${approval.trace_id} FOR UPDATE`;
@@ -106,7 +108,9 @@ export async function expireApprovals(): Promise<void> {
           integrity_hash: closeHash,
         },
       });
+      return true;
     });
+    if (!changed) continue;
 
     // Webhook dispatch — AFTER transaction commits
     webhookService.dispatch(approval.tenant_id, 'approval.expired', {

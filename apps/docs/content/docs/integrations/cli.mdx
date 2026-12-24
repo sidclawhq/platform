@@ -1,11 +1,11 @@
 ---
 title: Terminal CLI
-description: Review and decide SidClaw approvals from the terminal. Interactive picker, CI-friendly list mode, and continuous watch with desktop notifications.
+description: Inspect and monitor pending approvals from the terminal.
 ---
 
 # Terminal CLI (`@sidclaw/cli`)
 
-`@sidclaw/cli` is a zero-dependency Node CLI for SidClaw approvals. Review flagged actions and decide from the terminal without opening a browser — perfect for on-call engineers, SSH sessions, and CI pipelines.
+Use `@sidclaw/cli` to monitor requests. Sign in to the dashboard to approve or deny. An API key cannot decide live requests.
 
 MIT licensed. Works on any Node 18+ install without `npm install`.
 
@@ -34,7 +34,7 @@ export SIDCLAW_API_KEY=ai_your_key
 Three modes:
 
 ```bash
-# Interactive picker — arrow keys to select, A/D to decide
+# Interactive picker
 sidclaw approvals
 
 # Non-interactive list — CI-friendly
@@ -50,8 +50,6 @@ sidclaw approvals --watch
 |-----|--------|
 | `↑` / `↓` | Move cursor |
 | `Enter` | Show full approval JSON |
-| `A` | Approve (prompts for note) |
-| `D` | Deny (prompts for note) |
 | `Q` / `Ctrl+C` | Quit |
 
 ## Desktop notifications
@@ -64,7 +62,7 @@ In `--watch` mode, the CLI raises desktop notifications when a new approval arri
 
 ## Troubleshooting
 
-> **"No approvals" but dashboard shows pending requests.** Confirm the API key belongs to the same tenant as the dashboard view, and that it has the `approvals:read` and `approvals:write` scopes.
+> **Missing requests?** Confirm the API key belongs to the workspace and has `approvals:read`.
 
 > **Notifications don't show on Linux.** Install `libnotify-bin` (provides `notify-send`). The CLI falls back to a terminal bell if the helper is missing.
 

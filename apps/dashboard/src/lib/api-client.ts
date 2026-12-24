@@ -2,6 +2,16 @@ const API_URL = process.env["NEXT_PUBLIC_API_URL"] ?? "http://localhost:4000";
 
 // ─── Agent Types ─────────────────────────────────────────────────────────────
 
+export interface WorkspaceMember {
+  id: string;
+  email: string;
+  name: string;
+  role: string;
+  person_id: string | null;
+  last_login_at: string | null;
+  created_at: string;
+}
+
 export interface AuthorizedIntegration {
   name: string;
   resource_scope: string;
@@ -15,6 +25,7 @@ export interface AgentSummary {
   name: string;
   description: string;
   owner_name: string;
+  owner_user_id: string | null;
   owner_role: string;
   team: string;
   environment: string;
@@ -37,6 +48,8 @@ export interface AgentListResponse {
 }
 
 export interface AgentDetail extends AgentSummary {
+  registrant_user_id: string | null;
+  approval_readiness?: { owner_linked: boolean; eligible_reviewers: number };
   stats: {
     policy_count: { allow: number; approval_required: number; deny: number };
     pending_approvals: number;
@@ -152,6 +165,12 @@ export interface ApprovalListItem {
   decided_at: string | null;
   approver_name: string | null;
   decision_note: string | null;
+  initiator_user_id: string | null;
+  registrant_user_id_at_request: string | null;
+  policy_author_user_id_at_request: string | null;
+  policy_version_at_request: number | null;
+  owner_user_id_at_request: string | null;
+  reviewer_user_id: string | null;
   separation_of_duties_check: string;
   context_snippet: string | null;
   agent: { id: string; name: string; owner_name: string };
@@ -180,6 +199,12 @@ export interface ApprovalDetailResponse {
   decided_at: string | null;
   approver_name: string | null;
   decision_note: string | null;
+  initiator_user_id: string | null;
+  registrant_user_id_at_request: string | null;
+  policy_author_user_id_at_request: string | null;
+  policy_version_at_request: number | null;
+  owner_user_id_at_request: string | null;
+  reviewer_user_id: string | null;
   separation_of_duties_check: string;
   agent: {
     id: string;
@@ -473,14 +498,14 @@ export class ApiClient {
 
   async approveRequest(
     id: string,
-    body: { approver_name: string; decision_note?: string },
+    body: { decision_note?: string },
   ): Promise<ApprovalDetailResponse> {
     return this.post<ApprovalDetailResponse>(`/api/v1/approvals/${id}/approve`, body);
   }
 
   async denyRequest(
     id: string,
-    body: { approver_name: string; decision_note?: string },
+    body: { decision_note?: string },
   ): Promise<ApprovalDetailResponse> {
     return this.post<ApprovalDetailResponse>(`/api/v1/approvals/${id}/deny`, body);
   }
@@ -537,6 +562,17 @@ export class ApiClient {
     }
     const qs = query.toString();
     return this.get<AgentListResponse>(`/api/v1/agents${qs ? `?${qs}` : ''}`);
+  }
+
+  async listWorkspaceMembers(): Promise<WorkspaceMember[]> {
+    const users: WorkspaceMember[] = [];
+    for (;;) {
+      const page = await this.get<{ data: WorkspaceMember[]; pagination: { total: number } }>(
+        `/api/v1/users?limit=100&offset=${users.length}`,
+      );
+      users.push(...page.data);
+      if (!page.data.length || users.length >= page.pagination.total) return users;
+    }
   }
 
   async getAgent(id: string): Promise<{ data: AgentDetail }> {

@@ -33,7 +33,7 @@ const client = new AgentIdentityClient({
 export default definePluginEntry(
   createSidClawOpenClawPluginEntry({
     client,
-    mode: 'enforce', // or 'observe'
+    mode: 'enforce', // observe is telemetry only and cannot serve as a live execution gate
     defaultAgentId: process.env.SIDCLAW_AGENT_ID,
   }),
 );
@@ -50,7 +50,7 @@ The plugin calls `api.on(name, handler)` (OpenClaw's real
 
 | OpenClaw hook | Behavior |
 |---|---|
-| `before_tool_call` | Classify tool call, POST `/api/v1/evaluate`, return `{ block, blockReason }` on deny, `{ requireApproval: { title, description, … } }` on `approval_required`, or nothing on allow |
+| `before_tool_call` | Classify tool call, POST `/api/v1/evaluate`, in enforce mode block denial or an unavailable decision, and wait for a matching single-use claim on `approval_required` |
 | `after_tool_call` | Record outcome + error classification on the trace |
 | `llm_output` | Translate OpenClaw's `{ input, output, cacheRead }` usage into SidClaw telemetry and attribute cost across this session's open traces (runId-deduped) |
 | `agent_end` | Drop pending state for the agent's session |
@@ -86,7 +86,7 @@ const gate = await plugin.hooks.before_tool_call({
 });
 if (gate && 'abort' in gate && gate.abort) throw new Error(gate.reason);
 if (gate && 'requireApproval' in gate) {
-  // Surface gate.requireApproval.url to the human approver and wait.
+  throw new Error('Legacy host approval cannot authorize execution. Upgrade the plugin and SDK.');
 }
 
 // After the tool call returns (or errors):

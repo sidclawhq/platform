@@ -10,6 +10,7 @@ datasource db {
 // ─── Tenant ──────────────────────────────────────────────────────────────────
 
 model Tenant {
+  approval_release_paused Boolean @default(false)
   id                String   @id @default(uuid())
   name              String
   slug              String   @unique
@@ -30,6 +31,9 @@ model Tenant {
 // ─── User ────────────────────────────────────────────────────────────────────
 
 model User {
+  person_id                         String?
+  identity_verified_by              String?
+  identity_verified_at              DateTime?
   id                String    @id @default(uuid())
   tenant_id         String
   email             String
@@ -86,6 +90,11 @@ model Session {
 // ─── Agent ───────────────────────────────────────────────────────────────────
 
 model Agent {
+  owner_user_id                     String?
+  registrant_user_id                String?
+  owner_linked_by                   String?
+  owner_linked_at                   DateTime?
+  governance_revision               Int @default(1)
   id                        String   @id @default(uuid())
   tenant_id                 String
   name                      String
@@ -119,6 +128,7 @@ model Agent {
 // ─── PolicyRule ──────────────────────────────────────────────────────────────
 
 model PolicyRule {
+  author_user_id                    String?
   id                    String   @id @default(uuid())
   tenant_id             String
   agent_id              String
@@ -176,6 +186,18 @@ model PolicyRuleVersion {
 // ─── ApprovalRequest ─────────────────────────────────────────────────────────
 
 model ApprovalRequest {
+  owner_user_id_at_request          String?
+  registrant_user_id_at_request     String?
+  policy_author_user_id_at_request  String?
+  initiator_user_id                 String?
+  initiator_key_id                  String?
+  policy_version_at_request         Int?
+  agent_revision_at_request         Int?
+  reviewer_user_id                  String?
+  reviewer_person_id                String?
+  decision_channel                  String?
+  independence_version              Int?
+  claimed_at                        DateTime?
   id                            String    @id @default(uuid())
   tenant_id                     String
   trace_id                      String
@@ -352,4 +374,16 @@ model WebhookDelivery {
 
   @@index([endpoint_id, status])
   @@index([status, next_retry_at])
+}
+
+// Independent evidence is retained even when a member is removed.
+model ReviewEvidence {
+  id          String   @id @default(uuid())
+  tenant_id   String
+  subject_id  String
+  actor_id    String?
+  event       String
+  recorded_at DateTime @default(now())
+
+  @@index([tenant_id, subject_id, recorded_at])
 }

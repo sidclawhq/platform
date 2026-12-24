@@ -75,7 +75,7 @@ def test_sidclaw_missing_config_fails_closed_even_with_fail_open():
     assert "SidClaw" in stderr
 
 
-def test_observe_mode_never_blocks():
+def test_legacy_observe_mode_cannot_release_governed_action():
     code, _, _ = _run_hook(
         {"tool_name": "Bash", "tool_input": {"command": "rm -rf /"}},
         env={
@@ -84,7 +84,7 @@ def test_observe_mode_never_blocks():
             "SIDCLAW_HOOK_MODE": "observe",
         },
     )
-    assert code == 0
+    assert code == 2
 
 
 def test_empty_stdin_is_noop():

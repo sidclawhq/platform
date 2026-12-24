@@ -43,8 +43,6 @@ export class TelegramService {
     const inlineKeyboard = {
       inline_keyboard: [
         [
-          { text: '\u{2705} Approve', callback_data: `approve:${approval.id}` },
-          { text: '\u{274C} Deny', callback_data: `deny:${approval.id}` },
           { text: '\u{1F517} Dashboard', url: approval.dashboard_url },
         ],
       ],
@@ -62,8 +60,7 @@ export class TelegramService {
     });
 
     if (!response.ok) {
-      const error = await response.text();
-      console.error(`[Telegram] Failed to send message: ${error}`);
+      console.error('[Telegram] Failed to send message');
     }
   }
 
@@ -96,8 +93,7 @@ export class TelegramService {
     });
 
     if (!response.ok) {
-      const error = await response.text();
-      console.error(`[Telegram] Failed to send test message: ${error}`);
+      console.error('[Telegram] Failed to send test message');
     }
   }
 
@@ -146,7 +142,7 @@ export class TelegramService {
     });
 
     if (!response.ok) {
-      console.error(`[Telegram] Failed to set webhook: ${await response.text()}`);
+      console.error('[Telegram] Failed to set webhook');
       return false;
     }
     return true;

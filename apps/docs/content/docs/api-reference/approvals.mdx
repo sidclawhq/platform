@@ -9,6 +9,8 @@ When the policy engine returns `approval_required`, an approval request is creat
 
 ## Endpoint Summary
 
+Every live `approval_required` action needs an independent human reviewer or admin in the same workspace. The owner, registrant, effective policy author and human initiator cannot approve it, including through another account. A solo workspace can inspect a request and let it expire. An authorized reviewer or admin can deny it. Explicit `allow` and `deny` rules still apply.
+
 | Method | Path | Description | Auth |
 |---|---|---|---|
 | `GET` | `/api/v1/approvals` | List approval requests | Any |
@@ -16,7 +18,8 @@ When the policy engine returns `approval_required`, an approval request is creat
 | `GET` | `/api/v1/approvals/:id` | Get approval detail with context | Any |
 | `GET` | `/api/v1/approvals/:id/status` | Lightweight status poll | Any |
 | `POST` | `/api/v1/approvals/:id/approve` | Approve a request | Reviewer, Admin |
-| `POST` | `/api/v1/approvals/:id/deny` | Deny a request | Reviewer, Admin |
+| `POST` | `/api/v1/approvals/:id/deny` | Deny a request | Reviewer or admin session |
+| `POST` | `/api/v1/approvals/:id/claim` | Claim one approved action for execution | Executing client |
 
 ---
 
@@ -161,10 +164,13 @@ Lightweight endpoint for polling approval status. Returns only the fields needed
 
 **Status:** `200 OK`
 
+The poll result describes execution availability. `ready_to_claim` requires a successful one-time claim. A consumed or unverifiable approval can return `expired` here while its historical decision remains intact. Use the original execution client for the claim. The current TypeScript and Python SDK wait methods handle it automatically.
+
 ```json
 {
   "id": "770e8400-e29b-41d4-a716-446655440002",
-  "status": "approved",
+  "status": "ready_to_claim",
+  "trace_id": "770e8400-e29b-41d4-a716-446655440003",
   "decided_at": "2026-03-21T10:30:00.000Z",
   "approver_name": "Bob Smith",
   "decision_note": "Approved -- recipient is a known partner."
@@ -174,10 +180,11 @@ Lightweight endpoint for polling approval status. Returns only the fields needed
 | Field | Type | Description |
 |---|---|---|
 | `id` | `string` | Approval request UUID |
-| `status` | `string` | One of: `pending`, `approved`, `denied`, `expired` |
+| `status` | `string` | One of: `pending`, `ready_to_claim`, `denied`, `expired` |
 | `decided_at` | `string \| null` | ISO 8601 timestamp of the decision |
 | `approver_name` | `string \| null` | Name of the reviewer who decided |
 | `decision_note` | `string \| null` | Optional note from the reviewer |
+| `trace_id` | `string` | Original evaluated action trace |
 
 ### Example
 
@@ -196,9 +203,9 @@ curl http://localhost:4000/api/v1/approvals/770e8400-e29b-41d4-a716-446655440002
 
 ## POST /api/v1/approvals/:id/approve
 
-Approve a pending approval request. This updates the trace, creates audit events, and allows the agent to proceed.
+Approve a pending approval request. The executor must claim the approval before proceeding.
 
-**Auth:** API key with `approvals:write` scope, or session with `reviewer` or `admin` role.
+**Auth:** Signed-in reviewer or admin session. The server derives reviewer identity from the session.
 
 ### Path Parameters
 
@@ -210,7 +217,6 @@ Approve a pending approval request. This updates the trace, creates audit events
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `approver_name` | `string` | Yes | Name of the person approving |
 | `decision_note` | `string` | No | Optional note explaining the decision |
 
 ### Response
@@ -222,28 +228,23 @@ Returns the updated approval request with `status: "approved"`, `decided_at`, `a
 ### Side Effects
 
 - Updates the approval request status to `approved`.
-- Creates audit events on the associated trace (`approval_granted`, `operation_allowed`, `trace_closed`).
-- Updates the trace `final_outcome` to `completed_with_approval`.
+- Records the approval on the trace. The operation outcome is recorded separately after execution.
 - Dispatches a webhook with event type `approval.approved`.
 
 ### Example
 
-```bash
-curl -X POST http://localhost:4000/api/v1/approvals/770e8400-e29b-41d4-a716-446655440002/approve \
-  -H "Authorization: Bearer ai_example_abc123def456" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "approver_name": "Bob Smith",
-    "decision_note": "Approved -- recipient is a known partner."
-  }'
+From the signed-in dashboard, send this JSON body to the endpoint above.
+
+```json
+{ "decision_note": "Reviewed the recorded recipient and resource." }
 ```
 
 ### Error Codes
 
 | Status | Error | Description |
 |---|---|---|
-| `400` | `validation_error` | Missing `approver_name` |
-| `403` | `forbidden` | Required scope (`approvals:write`) or reviewer/admin role missing |
+| `400` | `validation_error` | Invalid decision body |
+| `403` | `forbidden` | Caller is ineligible to decide |
 | `404` | `not_found` | Approval request does not exist |
 | `409` | `conflict` | Approval is not in `pending` status |
 
@@ -253,7 +254,7 @@ curl -X POST http://localhost:4000/api/v1/approvals/770e8400-e29b-41d4-a716-4466
 
 Deny a pending approval request. The agent operation is blocked.
 
-**Auth:** API key with `approvals:write` scope, or session with `reviewer` or `admin` role.
+**Auth:** Signed-in reviewer or admin session. The server derives reviewer identity from the session.
 
 ### Path Parameters
 
@@ -265,7 +266,6 @@ Deny a pending approval request. The agent operation is blocked.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `approver_name` | `string` | Yes | Name of the person denying |
 | `decision_note` | `string` | No | Optional note explaining the denial reason |
 
 ### Response
@@ -283,26 +283,26 @@ Returns the updated approval request with `status: "denied"`.
 
 ### Example
 
-```bash
-curl -X POST http://localhost:4000/api/v1/approvals/770e8400-e29b-41d4-a716-446655440002/deny \
-  -H "Authorization: Bearer ai_example_abc123def456" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "approver_name": "Bob Smith",
-    "decision_note": "Denied -- this recipient is not on the approved list."
-  }'
+From the signed-in dashboard, send this JSON body to the endpoint above.
+
+```json
+{ "decision_note": "Reviewed the recorded recipient and resource." }
 ```
 
 ### Error Codes
 
 | Status | Error | Description |
 |---|---|---|
-| `400` | `validation_error` | Missing `approver_name` |
-| `403` | `forbidden` | Required scope (`approvals:write`) or reviewer/admin role missing |
+| `400` | `validation_error` | Invalid decision body |
+| `403` | `forbidden` | Caller is ineligible to decide |
 | `404` | `not_found` | Approval request does not exist |
 | `409` | `conflict` | Approval is not in `pending` status |
 
 ---
+
+## POST /api/v1/approvals/:id/claim
+
+Use the same initiating credential or signed-in user that evaluated the request. An approved status alone is insufficient to execute. Submit the original `agent_id` and `trace_id` in the JSON body immediately before execution. Check that the response contains `claimed: true`, `status: "approved"` and the expected `id` and `trace_id`. Execute the recorded action only after a successful claim. On a failed or uncertain claim, stop and reconcile the trace before taking further action. Never replay a completed action.
 
 ## Approval Expiry
 

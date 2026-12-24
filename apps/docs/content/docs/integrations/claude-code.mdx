@@ -7,7 +7,7 @@ description: Govern MCP tool calls made by Claude Code through the SidClaw gover
 
 SidClaw is listed on the [official MCP Registry](https://registry.modelcontextprotocol.io) — search for "sidclaw" in Claude Desktop or Cursor's server picker to find it.
 
-The SidClaw MCP governance proxy wraps any MCP server and intercepts tool calls before they reach the upstream server. When configured in Claude Code, every tool invocation is evaluated against your SidClaw policies. Allowed calls pass through. Denied calls return an error. Calls requiring approval pause until a human decides in the dashboard, Slack, Teams, or Telegram.
+The SidClaw MCP governance proxy wraps any MCP server and intercepts tool calls before they reach the upstream server. When configured in Claude Code, every tool invocation is evaluated against your SidClaw policies. Allowed calls pass through. Denied calls return an error. Calls requiring approval pause until a human decides in the signed-in dashboard.
 
 ## Prerequisites
 
@@ -153,7 +153,7 @@ When a tool call triggers `approval_required`:
 
 2. Claude Code sees the error and reports it to you in the conversation.
 
-3. A reviewer approves or denies the request in the [SidClaw dashboard](https://app.sidclaw.com/dashboard/approvals), or directly from Slack, Teams, or Telegram if configured.
+3. A verified independent reviewer signs in to the [SidClaw dashboard](https://app.sidclaw.com/dashboard/approvals) to decide. Chat integrations deliver notifications only.
 
 4. After approval, tell Claude Code to retry the tool call. The proxy re-evaluates and this time the action is allowed.
 

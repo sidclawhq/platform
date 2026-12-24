@@ -1,7 +1,13 @@
 """Tests for langchain-sidclaw tool governance wrappers."""
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10, supplied by pytest
+    import tomli as tomllib
 
 
 class FakeTool:
@@ -22,4 +28,5 @@ def test_imports():
     from langchain_sidclaw import govern_tool, govern_tools, GovernanceCallbackHandler, __version__
     assert callable(govern_tool)
     assert callable(govern_tools)
-    assert __version__ == "0.1.0"
+    with (Path(__file__).resolve().parents[1] / "pyproject.toml").open("rb") as metadata:
+        assert __version__ == tomllib.load(metadata)["project"]["version"]

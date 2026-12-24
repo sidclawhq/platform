@@ -68,6 +68,10 @@ SidClaw integrates with **18+ frameworks and platforms** — including OpenClaw 
 
 ## How It Works
 
+Every live `approval_required` action needs an independent human reviewer or admin in the same workspace. The owner, registrant, effective policy author and human initiator cannot approve it, including through another account. A solo workspace can inspect a request and let it expire. An authorized reviewer or admin can deny it. Explicit `allow` and `deny` rules still apply.
+
+For solo practice, use the local simulation. A simulated decision cannot release a live action.
+
 ```
 Agent wants to act → SidClaw evaluates → Policy decides → Human approves (if needed) → Action executes → Trace recorded
 ```
@@ -306,13 +310,13 @@ SidClaw wraps your existing agent tools — no changes to your agent logic.
 
 ### Notification Channels
 
-Approval requests are delivered to your team's preferred channels. Reviewers can approve or deny directly from chat.
+Slack, Microsoft Teams, Telegram and GitHub provide notifications. Open the SidClaw dashboard and sign in to decide. Chat buttons, API keys and display names cannot authorize a live decision.
 
 | Channel | Features |
 |---|---|
-| **Slack** | Block Kit messages with interactive Approve/Deny buttons. Messages update in-place after decision. |
-| **Microsoft Teams** | Adaptive Card notifications with Approve/Deny buttons (Bot Framework) or dashboard links (webhook). |
-| **Telegram** | HTML messages with inline keyboard. Callback updates remove buttons and add reply. |
+| **Slack** | Block Kit notifications for dashboard review. |
+| **Microsoft Teams** | Adaptive Card notifications for dashboard review. |
+| **Telegram** | HTML notifications for dashboard review. |
 | **Resend** | Email notifications for approval requests via transactional email. |
 
 ## Licensing
@@ -365,7 +369,7 @@ SidClaw maps to regulatory requirements across the US, EU, Switzerland, and Sing
 - **API key management** — scoped keys with rotation
 - **Rate limiting** — per-tenant, per-endpoint-category
 - **Webhooks** — real-time notifications for approvals, traces, lifecycle events
-- **Chat integrations** — approve/deny from Slack, Teams, or Telegram without opening the dashboard
+- **Chat integrations** — notify reviewers and direct them to the dashboard
 - **Self-serve signup** — GitHub, Google, email/password
 
 ## Architecture

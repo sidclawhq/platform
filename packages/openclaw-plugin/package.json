@@ -1,6 +1,6 @@
 {
   "name": "@sidclaw/openclaw-plugin",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "OpenClaw plugin — SidClaw governance (policy, approvals, audit trail, cost attribution) for OpenClaw agents.",
   "license": "MIT",
   "author": "SidClaw",
@@ -39,7 +39,7 @@
     "plugin"
   ],
   "peerDependencies": {
-    "@sidclaw/sdk": "^0.1.12",
+    "@sidclaw/sdk": "^0.2.0",
     "openclaw": ">=2026.4.0"
   },
   "peerDependenciesMeta": {
@@ -48,7 +48,7 @@
     }
   },
   "devDependencies": {
-    "@sidclaw/sdk": "^0.1.10",
+    "@sidclaw/sdk": "^0.2.0",
     "@types/node": "^20.10.0",
     "tsup": "^8.0.0",
     "typescript": "^5.3.0",

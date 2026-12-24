@@ -8,12 +8,10 @@ Environment:
     SIDCLAW_BASE_URL          — SidClaw instance URL (required)
     SIDCLAW_API_KEY           — API key (required)
     SIDCLAW_AGENT_ID          — Agent identity (default: "claude-code")
-    SIDCLAW_HOOK_MODE         — "enforce" (default) or "observe"
     SIDCLAW_GUARD_TIMEOUT     — HTTP timeout in seconds (default: 2.5)
     SIDCLAW_APPROVAL_TIMEOUT  — Max wait for approval in seconds (default: 300)
     SIDCLAW_GOVERNED_CATEGORIES — Comma-separated list or "all"
                                   (default: "execution,file_io,orchestration,mcp")
-    SIDCLAW_FAIL_OPEN         — "true" to allow on SidClaw errors (default: "false")
 
 Exit codes:
     0 — allow (tool call proceeds)
@@ -108,22 +106,6 @@ def _governed_categories() -> set[str]:
             f"{', '.join(sorted(unknown))}. Valid: {', '.join(sorted(ALL_CATEGORIES))}."
         )
     return parsed
-
-
-def _observe_mode() -> bool:
-    return os.environ.get("SIDCLAW_HOOK_MODE", "enforce").lower() == "observe"
-
-
-def _fail_open() -> bool:
-    return os.environ.get("SIDCLAW_FAIL_OPEN", "false").lower() == "true"
-
-
-def _fail_open_on_rate_limit() -> bool:
-    """Separate opt-in for 429 fail-open. Disabled by default because 429
-    usually means the tenant is legitimately over-quota — silently skipping
-    governance would hide real problems. Operators with spiky workloads can
-    opt in."""
-    return os.environ.get("SIDCLAW_FAIL_OPEN_ON_RATE_LIMIT", "false").lower() == "true"
 
 
 def _agent_id() -> str:
@@ -302,66 +284,50 @@ def main() -> int:
         return 2
     except SidClawError as e:
         _log(f"evaluate error ({e.kind}): {e}")
-        if _observe_mode():
-            return 0
-        # Misconfiguration (missing/blank URL or key) is NOT a transient
-        # failure — treating it as fail-open-eligible would let an unset
-        # SIDCLAW_FAIL_OPEN=true silently disable governance. Fail closed
-        # loudly, regardless of SIDCLAW_FAIL_OPEN.
         if e.kind == "config":
             print(
                 f"SidClaw misconfigured — refusing to run ungoverned: {e}",
                 file=sys.stderr,
             )
             return 2
-        # Transport / server errors are fail-open-eligible; rate_limit is
-        # a separate opt-in (see SIDCLAW_FAIL_OPEN_ON_RATE_LIMIT); client
-        # errors are deterministic and surface.
-        if _fail_open() and e.kind in ("transport", "server"):
-            return 0
-        if e.kind == "rate_limit" and _fail_open_on_rate_limit():
-            return 0
         print(f"SidClaw governance unavailable: {e}", file=sys.stderr)
         return 2
 
-    if result.trace_id and tool_use_id:
-        remember_pending(session_id, tool_use_id, result.trace_id)
+    def release() -> int:
+        if result.trace_id and tool_use_id:
+            remember_pending(session_id, tool_use_id, result.trace_id)
+        return 0
 
     decision = result.decision
     reason = result.reason or "no reason provided"
 
-    if _observe_mode():
-        _log(f"observe mode — decision {decision} not enforced")
-        return 0
-
     if decision == "allow" or decision == "log":
-        return 0
+        return release()
 
     if decision == "deny":
         print(f"SidClaw denied this action: {reason}", file=sys.stderr)
         return 2
 
-    if decision == "flag" and result.approval_id:
+    if decision == "flag" and result.approval_id and result.trace_id:
         approval_url = _build_approval_url(result.approval_id)
         print(
             f"SidClaw flagged this action for human approval: {reason}",
             file=sys.stderr,
         )
         print(f"Approve or deny at: {approval_url}", file=sys.stderr)
-        status = poll_approval(result.approval_id, _approval_timeout())
+        status = poll_approval(
+            result.approval_id, _approval_timeout(),
+            trace_id=result.trace_id, agent_id=eval_payload["agent_id"],
+        )
         if status == "approved":
             _log(f"approval {result.approval_id} approved")
-            return 0
+            return release()
         if status == "denied":
             print("SidClaw: approval was denied.", file=sys.stderr)
             return 2
         print(f"SidClaw: approval {status} — blocking action.", file=sys.stderr)
         return 2
 
-    # Unknown decision — fail closed unless fail_open set
-    _log(f"unknown decision: {decision}")
-    if _fail_open():
-        return 0
     print(f"SidClaw returned unexpected decision '{decision}' — blocking.", file=sys.stderr)
     return 2
 
@@ -387,8 +353,6 @@ def _run() -> int:
     call proceed ungoverned: a crashed gate was an open gate, silently. A
     governance hook must fail closed on its own bugs too.
 
-    Observe mode still returns 0, because observe mode's contract is
-    explicitly "never block".
     """
     try:
         return main()
@@ -397,11 +361,7 @@ def _run() -> int:
     except Exception as e:  # noqa: BLE001 — deliberate catch-all; see docstring
         print(f"SidClaw hook crashed — blocking this tool call: {e}", file=sys.stderr)
 
-    try:
-        observe = _observe_mode()
-    except Exception:  # noqa: BLE001 — never let the failure handler fail open
-        observe = False
-    return 0 if observe else 2
+    return 2
 
 
 if __name__ == "__main__":

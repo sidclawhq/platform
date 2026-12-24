@@ -125,6 +125,8 @@ describe('interceptToolCall', () => {
       waitForApproval: vi.fn().mockResolvedValue({
         id: 'apr-002',
         status: 'approved',
+        trace_id: 'TR-004',
+        claimed: true,
         decided_at: '2026-03-21T00:00:00Z',
         approver_name: 'admin',
         decision_note: 'Looks good',
@@ -137,6 +139,7 @@ describe('interceptToolCall', () => {
     expect(result.action).toBe('forward');
     expect(result.traceId).toBe('TR-004');
     expect(client.waitForApproval).toHaveBeenCalledWith('apr-002', {
+      traceId: 'TR-004',
       timeout: 5000,
       pollInterval: 1000,
     });

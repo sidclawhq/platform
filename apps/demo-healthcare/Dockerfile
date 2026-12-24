@@ -18,6 +18,7 @@ COPY --from=deps /app/packages/sdk/node_modules ./packages/sdk/node_modules
 COPY packages/shared/ ./packages/shared/
 COPY packages/sdk/ ./packages/sdk/
 COPY apps/demo-healthcare/ ./apps/demo-healthcare/
+COPY apps/demo-simulation.ts ./apps/
 COPY package.json package-lock.json turbo.json tsconfig.base.json ./
 RUN npm run build -w packages/shared
 RUN npm run build -w packages/sdk

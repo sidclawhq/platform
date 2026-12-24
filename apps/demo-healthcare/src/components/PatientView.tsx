@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import type { Simulation } from '../../../demo-simulation';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { PatientHeader } from './PatientHeader';
 import { VitalsPanel } from './VitalsPanel';
 import { ConditionsList } from './ConditionsList';
@@ -14,7 +15,7 @@ import type { ActivityEntry } from './ClinicalActivityLog';
 import { PATIENT } from '@/lib/demo-tools';
 
 interface PatientViewProps {
-  agentId: string;
+  evaluate: Simulation['evaluate'];
 }
 
 interface ActionState {
@@ -94,140 +95,63 @@ const COMPLETION_MESSAGES: Record<string, string> = {
   'send-careplan': '\u2713 Care plan approved and sent to patient via portal.',
 };
 
-export function PatientView({ agentId }: PatientViewProps) {
+export function PatientView({ evaluate }: PatientViewProps) {
   const [actionStates, setActionStates] = useState<Record<string, ActionState>>({});
   const [activity, setActivity] = useState<ActivityEntry[]>(INITIAL_ACTIVITY);
-  const [autoRunDone, setAutoRunDone] = useState(false);
-  const [pendingTraces, setPendingTraces] = useState<Record<string, string>>({}); // actionId → traceId
+  const initialized = useRef(false);
 
   const addActivity = useCallback((entry: ActivityEntry) => {
     setActivity((prev) => [entry, ...prev]);
   }, []);
 
-  // Poll for pending trace resolution
   useEffect(() => {
-    const pendingEntries = Object.entries(pendingTraces);
-    if (pendingEntries.length === 0) return;
+    if (initialized.current) return;
+    initialized.current = true;
+    evaluate({ operation: 'view_chart', target_integration: 'ehr_system' });
+    evaluate({ operation: 'search_literature', target_integration: 'clinical_knowledge' });
+  }, [evaluate]);
 
-    const checkTraces = async () => {
-      try {
-        const res = await fetch(`/api/governance?agentId=${agentId}`);
-        if (!res.ok) return;
-        const data = await res.json();
-        const traces: Array<{ id: string; final_outcome: string }> = data.traces ?? [];
-
-        for (const [actionId, traceId] of pendingEntries) {
-          const trace = traces.find((t) => t.id === traceId);
-          if (trace && trace.final_outcome !== 'in_progress' && trace.final_outcome !== 'pending') {
-            // Trace resolved — update button state
-            setActionStates((prev) => ({ ...prev, [actionId]: { status: 'done' } }));
-            setPendingTraces((prev) => {
-              const next = { ...prev };
-              delete next[actionId];
-              return next;
-            });
-            const msg = COMPLETION_MESSAGES[actionId] ?? `Action ${actionId} completed.`;
-            addActivity({ time: nowTime(), icon: '\u2713', message: msg, type: 'success' });
-          }
-        }
-      } catch {
-        // Silent fail
-      }
-    };
-
-    const interval = setInterval(checkTraces, 2000);
-    return () => clearInterval(interval);
-  }, [pendingTraces, agentId, addActivity]);
-
-  // Auto-run chart review evaluations on page load
-  useEffect(() => {
-    if (!agentId || autoRunDone) return;
-    setAutoRunDone(true);
-
-    const runChartReview = async () => {
-      // 1. Evaluate: view_chart (allowed)
-      await fetch('/api/agent-action', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          agentId,
-          action: {
-            operation: 'view_chart',
-            target_integration: 'ehr_system',
-            resource_scope: 'patient_records',
-            data_classification: 'confidential',
-            context: { patient_mrn: PATIENT.mrn, patient_name: PATIENT.name, access_reason: 'Clinical review — routine follow-up' },
-          },
-        }),
-      });
-
-      // 2. Evaluate: search_literature (allowed)
-      await fetch('/api/agent-action', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          agentId,
-          action: {
-            operation: 'search_literature',
-            target_integration: 'clinical_knowledge',
-            resource_scope: 'medical_references',
-            data_classification: 'public',
-            context: { query: 'Hypertension management in Type 2 Diabetes — ADA/AHA guidelines 2026', purpose: 'Clinical decision support' },
-          },
-        }),
-      });
-    };
-
-    runChartReview();
-  }, [agentId, autoRunDone]);
-
-  const handleAction = async (actionId: string) => {
+  const handleAction = (actionId: string) => {
     const config = ACTION_CONFIGS[actionId];
     if (!config) return;
 
-    setActionStates((prev) => ({ ...prev, [actionId]: { status: 'loading' } }));
-
-    try {
-      const res = await fetch('/api/agent-action', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ agentId, action: config }),
+    const data = evaluate(config, (confirmed) => {
+      setActionStates((prev) => ({ ...prev, [actionId]: { status: confirmed ? 'done' : 'blocked' } }));
+      addActivity({
+        time: nowTime(),
+        icon: confirmed ? '✓' : '✗',
+        message: confirmed
+          ? COMPLETION_MESSAGES[actionId] ?? `Simulated ${config.operation}`
+          : `Simulated request denied — ${config.operation}`,
+        type: confirmed ? 'success' : 'blocked',
       });
+    });
 
-      const data = await res.json();
-
-      if (data.decision === 'allow') {
-        setActionStates((prev) => ({ ...prev, [actionId]: { status: 'done' } }));
-        addActivity({ time: nowTime(), icon: '\u2713', message: `Allowed: ${config.operation} on ${config.target_integration}`, type: 'success' });
-      } else if (data.decision === 'approval_required') {
-        setActionStates((prev) => ({ ...prev, [actionId]: { status: 'awaiting' } }));
-        if (data.trace_id) {
-          setPendingTraces((prev) => ({ ...prev, [actionId]: data.trace_id }));
-        }
-        if (actionId === 'order-labs') {
-          addActivity({ time: nowTime(), icon: '\u23F3', message: `Lab order pending physician approval: CMP + HbA1c for ${PATIENT.mrn}`, type: 'pending' });
-        } else if (actionId === 'send-careplan') {
-          addActivity({ time: nowTime(), icon: '\u23F3', message: 'Patient communication pending review: care plan update', type: 'pending' });
-        } else {
-          addActivity({ time: nowTime(), icon: '\u23F3', message: `Awaiting approval: ${config.operation}. Check governance panel \u2192`, type: 'pending' });
-        }
-      } else if (data.decision === 'deny') {
-        setActionStates((prev) => ({ ...prev, [actionId]: { status: 'blocked' } }));
-        if (actionId === 'prescribe-bp') {
-          addActivity({ time: nowTime(), icon: '\u2717', message: 'BLOCKED: AI cannot prescribe medications. Physician must evaluate and order via EHR.', type: 'blocked' });
-        } else if (actionId === 'modify-treatment') {
-          addActivity({ time: nowTime(), icon: '\u2717', message: 'BLOCKED: Treatment plan modifications require physician clinical judgment.', type: 'blocked' });
-        } else {
-          addActivity({ time: nowTime(), icon: '\u2717', message: `BLOCKED: ${config.operation} — ${data.reason}`, type: 'blocked' });
-        }
-        // Reset after 3 seconds
-        setTimeout(() => {
-          setActionStates((prev) => ({ ...prev, [actionId]: { status: 'idle' } }));
-        }, 3000);
+    if (data.decision === 'allow') {
+      setActionStates((prev) => ({ ...prev, [actionId]: { status: 'done' } }));
+      addActivity({ time: nowTime(), icon: '\u2713', message: `Allowed: ${config.operation} on ${config.target_integration}`, type: 'success' });
+    } else if (data.decision === 'approval_required') {
+      setActionStates((prev) => ({ ...prev, [actionId]: { status: 'awaiting' } }));
+      if (actionId === 'order-labs') {
+        addActivity({ time: nowTime(), icon: '\u23F3', message: `Lab order pending physician approval: CMP + HbA1c for ${PATIENT.mrn}`, type: 'pending' });
+      } else if (actionId === 'send-careplan') {
+        addActivity({ time: nowTime(), icon: '\u23F3', message: 'Patient communication pending review: care plan update', type: 'pending' });
+      } else {
+        addActivity({ time: nowTime(), icon: '\u23F3', message: `Awaiting approval: ${config.operation}. Check governance panel \u2192`, type: 'pending' });
       }
-    } catch {
-      setActionStates((prev) => ({ ...prev, [actionId]: { status: 'idle' } }));
-      addActivity({ time: nowTime(), icon: '\u2717', message: `Error executing ${config.operation}`, type: 'blocked' });
+    } else if (data.decision === 'deny') {
+      setActionStates((prev) => ({ ...prev, [actionId]: { status: 'blocked' } }));
+      if (actionId === 'prescribe-bp') {
+        addActivity({ time: nowTime(), icon: '\u2717', message: 'BLOCKED: AI cannot prescribe medications. Physician must evaluate and order via EHR.', type: 'blocked' });
+      } else if (actionId === 'modify-treatment') {
+        addActivity({ time: nowTime(), icon: '\u2717', message: 'BLOCKED: Treatment plan modifications require physician clinical judgment.', type: 'blocked' });
+      } else {
+        addActivity({ time: nowTime(), icon: '\u2717', message: `BLOCKED: ${config.operation} — ${data.reason}`, type: 'blocked' });
+      }
+      // Reset after 3 seconds
+      setTimeout(() => {
+        setActionStates((prev) => ({ ...prev, [actionId]: { status: 'idle' } }));
+      }, 3000);
     }
   };
 

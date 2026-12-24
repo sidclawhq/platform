@@ -28,11 +28,7 @@ test.describe('Navigation & Breadcrumbs', () => {
   test('breadcrumbs show correct hierarchy on agent detail', async ({ page }) => {
     await page.goto('/dashboard/agents');
     const rows = page.locator(selectors.agents.row);
-    const count = await rows.count();
-    if (count === 0) {
-      test.skip(true, 'No agent rows to test breadcrumbs');
-      return;
-    }
+    await expect(rows.first()).toBeVisible();
     await rows.first().click();
     await page.waitForURL(/agents\/.+/);
 
@@ -43,11 +39,7 @@ test.describe('Navigation & Breadcrumbs', () => {
   test('breadcrumb link navigates back to list', async ({ page }) => {
     await page.goto('/dashboard/agents');
     const rows = page.locator(selectors.agents.row);
-    const count = await rows.count();
-    if (count === 0) {
-      test.skip(true, 'No agent rows to test breadcrumb navigation');
-      return;
-    }
+    await expect(rows.first()).toBeVisible();
     await rows.first().click();
     await page.waitForURL(/agents\/.+/);
 

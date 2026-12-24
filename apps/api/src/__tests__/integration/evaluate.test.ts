@@ -980,6 +980,7 @@ describe('GET /api/v1/approvals/:id/status', () => {
       'decision_note',
       'id',
       'status',
+      'trace_id',
     ]);
   });
 });

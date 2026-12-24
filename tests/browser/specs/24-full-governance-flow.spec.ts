@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { selectors } from '../helpers/selectors';
-import { getDevApiKey, createAgentViaAPI, createPolicyViaAPI, evaluateViaAPI } from '../helpers/api';
+import { provisionReviewFixture, getDevApiKey, createAgentViaAPI, createPolicyViaAPI, evaluateViaAPI } from '../helpers/api';
 
 test.describe('Full Governance Flow', () => {
   test.use({ storageState: 'tests/browser/.auth/admin.json' });
@@ -36,6 +36,8 @@ test.describe('Full Governance Flow', () => {
       rationale: 'Full governance flow test requires human review.',
     });
     expect(policy).toBeTruthy();
+
+    await provisionReviewFixture(agentId);
 
     // 3. Evaluate via API (simulating SDK call) -> expect approval_required
     const evaluation = await evaluateViaAPI(apiKey, {

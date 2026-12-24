@@ -140,6 +140,8 @@ describe('governNemoClawTool', () => {
     vi.mocked(client.waitForApproval).mockResolvedValue({
       id: 'approval-1',
       status: 'approved',
+      trace_id: 'trace-3',
+      claimed: true,
       decided_at: new Date().toISOString(),
       approver_name: 'admin',
       decision_note: 'Looks good',
@@ -152,6 +154,7 @@ describe('governNemoClawTool', () => {
     const result = await governed.execute!({ sql: 'SELECT 1' });
 
     expect(client.waitForApproval).toHaveBeenCalledWith('approval-1', {
+      traceId: 'trace-3',
       timeout: 300_000,
       pollInterval: 2_000,
     });

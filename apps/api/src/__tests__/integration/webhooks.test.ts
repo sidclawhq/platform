@@ -7,6 +7,8 @@ import {
   destroyTestServer,
   cleanDatabase,
   seedTestData,
+  reviewHeaders,
+  prepareReview,
 } from '../../test-utils/test-server.js';
 import type { FastifyInstance } from 'fastify';
 import type { PrismaClient } from '../../generated/prisma/index.js';
@@ -30,6 +32,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await cleanDatabase(prisma);
   testData = await seedTestData(prisma);
+  await prepareReview(prisma, testData);
 });
 
 // Helper to create a simple HTTP server that captures webhooks
@@ -666,6 +669,7 @@ describe('Webhook Integration', () => {
         operation: 'send',
         resource_scope: '*',
         data_classification: 'confidential',
+        author_user_id: testData.user.id,
         policy_effect: 'approval_required',
         rationale: 'Sensitive operations require approval',
         priority: 100,
@@ -741,7 +745,7 @@ describe('Webhook Integration', () => {
     await app.inject({
       method: 'POST',
       url: `/api/v1/approvals/${approvalId}/approve`,
-      headers: { authorization: `Bearer ${testData.rawApiKey}` },
+      headers: await reviewHeaders(prisma, testData.tenant.id, 'Not The Owner'),
       payload: {
         approver_name: 'Not The Owner',
         decision_note: 'Looks good',

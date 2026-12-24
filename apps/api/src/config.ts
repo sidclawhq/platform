@@ -20,7 +20,7 @@ const configSchema = z.object({
   googleClientSecret: z.string().optional(),
   googleRedirectUri: z.string().default('http://localhost:4000/api/v1/auth/callback/google'),
   sessionSecret: z.string().min(32).optional(),
-  sessionTtlSeconds: z.coerce.number().default(28800),
+  sessionTtlSeconds: z.coerce.number().int().positive().max(2147483647).default(28800),
   emailApiKey: z.string().optional(),
   emailFrom: z.string().default('SidClaw <notifications@sidclaw.com>'),
   dashboardUrl: z.string().default('http://localhost:3000'),
@@ -69,7 +69,7 @@ export function loadConfig(): Config {
   if (!result.success) {
     console.error('Invalid configuration:');
     for (const issue of result.error.issues) {
-      console.error(`  ${issue.path.join('.')}: ${issue.message}`);
+      console.error(`  ${issue.path.join('.')}: invalid configuration`);
     }
     process.exit(1);
   }

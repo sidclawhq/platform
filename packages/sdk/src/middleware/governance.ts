@@ -52,13 +52,13 @@ export function withGovernance<TArgs extends unknown[], TResult>(
 
     // 3. Handle approval_required
     if (decision.decision === 'approval_required') {
-      if (!decision.approval_request_id) {
-        throw new Error('approval_required decision missing approval_request_id');
+      if (!decision.approval_request_id || !decision.trace_id) {
+        throw new Error('approval_required decision missing request or trace ID');
       }
 
       const approval = await client.waitForApproval(
         decision.approval_request_id,
-        config.approvalOptions
+        { ...config.approvalOptions, traceId: decision.trace_id }
       );
 
       if (approval.status === 'denied') {

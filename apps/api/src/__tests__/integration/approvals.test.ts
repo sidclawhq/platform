@@ -4,6 +4,10 @@ import {
   destroyTestServer,
   cleanDatabase,
   seedTestData,
+  reviewHeaders,
+  prepareReview,
+  sessionHeaders,
+  claimApproval,
 } from '../../test-utils/test-server.js';
 import type { FastifyInstance } from 'fastify';
 import type { PrismaClient } from '../../generated/prisma/index.js';
@@ -25,6 +29,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await cleanDatabase(prisma);
   testData = await seedTestData(prisma);
+  await prepareReview(prisma, testData);
 
   // Add a second user so SoD checks are enforced (single-user workspaces skip SoD)
   await prisma.user.create({
@@ -50,6 +55,7 @@ async function createApprovalPolicy(policyId = 'pol-approval-001') {
       operation: 'send',
       resource_scope: 'customer_emails',
       data_classification: 'confidential',
+      author_user_id: testData.user.id,
       policy_effect: 'approval_required',
       rationale: 'Requires human review',
       priority: 100,
@@ -92,7 +98,7 @@ describe('Approval Service', () => {
       const response = await app.inject({
         method: 'POST',
         url: `/api/v1/approvals/${approval_request_id}/approve`,
-        headers: { authorization: `Bearer ${testData.rawApiKey}` },
+        headers: await reviewHeaders(prisma, testData.tenant.id, 'Security Reviewer'),
         payload: { approver_name: 'Security Reviewer' },
       });
 
@@ -115,7 +121,7 @@ describe('Approval Service', () => {
       const response = await app.inject({
         method: 'POST',
         url: `/api/v1/approvals/${approval_request_id}/approve`,
-        headers: { authorization: `Bearer ${testData.rawApiKey}` },
+        headers: await reviewHeaders(prisma, testData.tenant.id, 'Security Reviewer'),
         payload: { approver_name: 'Security Reviewer' },
       });
 
@@ -135,7 +141,7 @@ describe('Approval Service', () => {
       await app.inject({
         method: 'POST',
         url: `/api/v1/approvals/${approval_request_id}/approve`,
-        headers: { authorization: `Bearer ${testData.rawApiKey}` },
+        headers: await reviewHeaders(prisma, testData.tenant.id, 'Security Reviewer'),
         payload: { approver_name: 'Security Reviewer' },
       });
 
@@ -154,7 +160,7 @@ describe('Approval Service', () => {
       await app.inject({
         method: 'POST',
         url: `/api/v1/approvals/${approval_request_id}/approve`,
-        headers: { authorization: `Bearer ${testData.rawApiKey}` },
+        headers: await reviewHeaders(prisma, testData.tenant.id, 'Security Reviewer'),
         payload: { approver_name: 'Security Reviewer' },
       });
 
@@ -170,7 +176,7 @@ describe('Approval Service', () => {
       await app.inject({
         method: 'POST',
         url: `/api/v1/approvals/${approval_request_id}/approve`,
-        headers: { authorization: `Bearer ${testData.rawApiKey}` },
+        headers: await reviewHeaders(prisma, testData.tenant.id, 'Security Reviewer'),
         payload: { approver_name: 'Security Reviewer' },
       });
 
@@ -178,7 +184,7 @@ describe('Approval Service', () => {
       const response = await app.inject({
         method: 'POST',
         url: `/api/v1/approvals/${approval_request_id}/approve`,
-        headers: { authorization: `Bearer ${testData.rawApiKey}` },
+        headers: await reviewHeaders(prisma, testData.tenant.id, 'Another Reviewer'),
         payload: { approver_name: 'Another Reviewer' },
       });
 
@@ -193,7 +199,7 @@ describe('Approval Service', () => {
       const response = await app.inject({
         method: 'POST',
         url: `/api/v1/approvals/${approval_request_id}/approve`,
-        headers: { authorization: `Bearer ${testData.rawApiKey}` },
+        headers: await sessionHeaders(prisma, testData.user.id, testData.tenant.id),
         payload: { approver_name: 'Test Owner' }, // same as agent.owner_name
       });
 
@@ -201,11 +207,13 @@ describe('Approval Service', () => {
       const body = response.json();
       expect(body.error).toBe('forbidden');
 
-      // Verify separation_of_duties_check is set to fail
+      // An ineligible decision must leave the request unchanged.
       const approval = await prisma.approvalRequest.findUnique({
         where: { id: approval_request_id },
       });
-      expect(approval!.separation_of_duties_check).toBe('fail');
+      expect(approval!.separation_of_duties_check).toBe('not_applicable');
+      expect(approval!.reviewer_user_id).toBeNull();
+      expect(approval!.decided_at).toBeNull();
       // Status should still be pending (not approved)
       expect(approval!.status).toBe('pending');
     });
@@ -214,7 +222,7 @@ describe('Approval Service', () => {
       const response = await app.inject({
         method: 'POST',
         url: '/api/v1/approvals/non-existent-id/approve',
-        headers: { authorization: `Bearer ${testData.rawApiKey}` },
+        headers: await reviewHeaders(prisma, testData.tenant.id, 'Security Reviewer'),
         payload: { approver_name: 'Security Reviewer' },
       });
 
@@ -227,7 +235,7 @@ describe('Approval Service', () => {
       await app.inject({
         method: 'POST',
         url: `/api/v1/approvals/${approval_request_id}/approve`,
-        headers: { authorization: `Bearer ${testData.rawApiKey}` },
+        headers: await reviewHeaders(prisma, testData.tenant.id, 'Security Reviewer'),
         payload: {
           approver_name: 'Security Reviewer',
           decision_note: 'Reviewed and verified safe',
@@ -258,7 +266,7 @@ describe('Approval Service', () => {
       const response = await app.inject({
         method: 'POST',
         url: `/api/v1/approvals/${approval_request_id}/deny`,
-        headers: { authorization: `Bearer ${testData.rawApiKey}` },
+        headers: await reviewHeaders(prisma, testData.tenant.id, 'Security Reviewer'),
         payload: { approver_name: 'Security Reviewer', decision_note: 'Too risky' },
       });
 
@@ -279,7 +287,7 @@ describe('Approval Service', () => {
       await app.inject({
         method: 'POST',
         url: `/api/v1/approvals/${approval_request_id}/deny`,
-        headers: { authorization: `Bearer ${testData.rawApiKey}` },
+        headers: await reviewHeaders(prisma, testData.tenant.id, 'Security Reviewer'),
         payload: { approver_name: 'Security Reviewer' },
       });
 
@@ -303,7 +311,7 @@ describe('Approval Service', () => {
       await app.inject({
         method: 'POST',
         url: `/api/v1/approvals/${approval_request_id}/deny`,
-        headers: { authorization: `Bearer ${testData.rawApiKey}` },
+        headers: await reviewHeaders(prisma, testData.tenant.id, 'Security Reviewer'),
         payload: { approver_name: 'Security Reviewer' },
       });
 
@@ -319,7 +327,7 @@ describe('Approval Service', () => {
       await app.inject({
         method: 'POST',
         url: `/api/v1/approvals/${approval_request_id}/deny`,
-        headers: { authorization: `Bearer ${testData.rawApiKey}` },
+        headers: await reviewHeaders(prisma, testData.tenant.id, 'Security Reviewer'),
         payload: { approver_name: 'Security Reviewer' },
       });
 
@@ -327,7 +335,7 @@ describe('Approval Service', () => {
       const response = await app.inject({
         method: 'POST',
         url: `/api/v1/approvals/${approval_request_id}/deny`,
-        headers: { authorization: `Bearer ${testData.rawApiKey}` },
+        headers: await reviewHeaders(prisma, testData.tenant.id, 'Another Reviewer'),
         payload: { approver_name: 'Another Reviewer' },
       });
 
@@ -338,7 +346,7 @@ describe('Approval Service', () => {
       const response = await app.inject({
         method: 'POST',
         url: '/api/v1/approvals/non-existent-id/deny',
-        headers: { authorization: `Bearer ${testData.rawApiKey}` },
+        headers: await reviewHeaders(prisma, testData.tenant.id, 'Security Reviewer'),
         payload: { approver_name: 'Security Reviewer' },
       });
 
@@ -426,7 +434,7 @@ describe('Approval Service', () => {
       await app.inject({
         method: 'POST',
         url: `/api/v1/approvals/${id1}/approve`,
-        headers: { authorization: `Bearer ${testData.rawApiKey}` },
+        headers: await reviewHeaders(prisma, testData.tenant.id, 'Security Reviewer'),
         payload: { approver_name: 'Security Reviewer' },
       });
 
@@ -681,7 +689,7 @@ describe('Approval Service', () => {
       await app.inject({
         method: 'POST',
         url: `/api/v1/approvals/${approval_request_id}/approve`,
-        headers: { authorization: `Bearer ${testData.rawApiKey}` },
+        headers: await reviewHeaders(prisma, testData.tenant.id, 'Security Reviewer'),
         payload: { approver_name: 'Security Reviewer' },
       });
 
@@ -753,7 +761,7 @@ describe('Approval Service', () => {
       const approveResponse = await app.inject({
         method: 'POST',
         url: `/api/v1/approvals/${approval_request_id}/approve`,
-        headers: { authorization: `Bearer ${testData.rawApiKey}` },
+        headers: await reviewHeaders(prisma, testData.tenant.id, 'Security Reviewer'),
         payload: {
           approver_name: 'Security Reviewer',
           decision_note: 'Approved after review',
@@ -765,13 +773,14 @@ describe('Approval Service', () => {
       expect(approveBody.status).toBe('approved');
       expect(approveBody.separation_of_duties_check).toBe('pass');
 
-      // 5. GET /approvals/:id/status → approved
+      // 5. GET /approvals/:id/status → ready to claim
       const statusResponse2 = await app.inject({
         method: 'GET',
         url: `/api/v1/approvals/${approval_request_id}/status`,
         headers: { authorization: `Bearer ${testData.rawApiKey}` },
       });
-      expect(statusResponse2.json().status).toBe('approved');
+      expect(statusResponse2.json().status).toBe('ready_to_claim');
+      await claimApproval(app, testData, approval_request_id, trace_id);
 
       // Verify trace is still in_progress (agent hasn't executed yet)
       const traceBeforeOutcome = await prisma.auditTrace.findUnique({ where: { id: trace_id } });

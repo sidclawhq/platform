@@ -11,6 +11,7 @@ import os
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import quote
 from dataclasses import dataclass
 
 
@@ -18,7 +19,7 @@ class SidClawError(Exception):
     """Raised when the SidClaw API returns an error or is unreachable.
 
     `kind` distinguishes auth/client errors (cannot recover by retry) from
-    transport errors (retryable, and fail-open eligible if configured).
+    transport errors (retryable for read operations).
     """
 
     def __init__(self, message: str, kind: str = "transport", status: int | None = None):
@@ -75,7 +76,15 @@ def _timeout() -> float:
 _MAX_RETRIES = 3
 
 
-def _request(path: str, method: str, body: dict | None = None, timeout: float | None = None) -> dict:
+class _NoClaimRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise SidClawError("Approval claim redirect refused", kind="client", status=code)
+
+
+def _request(
+    path: str, method: str, body: dict | None = None, timeout: float | None = None,
+    *, claim: bool = False,
+) -> dict:
     """Send a request with retry + Retry-After handling for 429/503.
 
     Error taxonomy:
@@ -94,9 +103,14 @@ def _request(path: str, method: str, body: dict | None = None, timeout: float | 
     req.add_header("User-Agent", "sidclaw-hooks/0.1")
 
     last_exc: SidClawError | None = None
-    for attempt in range(_MAX_RETRIES + 1):
+    # An interrupted claim may have been committed already.
+    retries = 0 if claim else _MAX_RETRIES
+    send = urllib.request.build_opener(_NoClaimRedirect()).open if claim else urllib.request.urlopen
+    for attempt in range(retries + 1):
         try:
-            with urllib.request.urlopen(req, timeout=timeout or _timeout()) as resp:
+            with send(req, timeout=timeout or _timeout()) as resp:
+                if claim and resp.status != 200:
+                    raise SidClawError("Unexpected approval claim response", kind="client")
                 raw = resp.read()
                 if not raw:
                     return {}
@@ -113,13 +127,13 @@ def _request(path: str, method: str, body: dict | None = None, timeout: float | 
             if e.code == 429:
                 retry_after = _parse_retry_after(e.headers.get("Retry-After"))
                 last_exc = SidClawError(message, kind="rate_limit", status=429)
-                if attempt < _MAX_RETRIES:
+                if attempt < retries:
                     time.sleep(min(retry_after, 30.0))
                     continue
                 raise last_exc
             if 500 <= e.code < 600:
                 last_exc = SidClawError(message, kind="server", status=e.code)
-                if attempt < _MAX_RETRIES:
+                if attempt < retries:
                     time.sleep(_backoff_delay(attempt))
                     continue
                 raise last_exc
@@ -127,13 +141,13 @@ def _request(path: str, method: str, body: dict | None = None, timeout: float | 
             raise SidClawError(message, kind="client", status=e.code)
         except urllib.error.URLError as e:
             last_exc = SidClawError(f"Cannot reach SidClaw at {url}: {e.reason}", kind="transport")
-            if attempt < _MAX_RETRIES:
+            if attempt < retries:
                 time.sleep(_backoff_delay(attempt))
                 continue
             raise last_exc
         except TimeoutError as e:
             last_exc = SidClawError(f"SidClaw request to {path} timed out: {e}", kind="transport")
-            if attempt < _MAX_RETRIES:
+            if attempt < retries:
                 time.sleep(_backoff_delay(attempt))
                 continue
             raise last_exc
@@ -192,19 +206,40 @@ def record_telemetry(trace_id: str, body: dict) -> None:
     _request(f"/api/v1/traces/{trace_id}/telemetry", "PATCH", body)
 
 
-def poll_approval(approval_id: str, timeout_seconds: int, poll_interval: float = 3.0) -> str:
-    """Poll an approval until it resolves or timeout expires.
-
-    Returns the final status string (approved, denied, expired, timeout).
-    """
-    deadline = time.time() + timeout_seconds
-    while time.time() < deadline:
+def poll_approval(
+    approval_id: str, timeout_seconds: int, poll_interval: float = 3.0,
+    *, trace_id: str, agent_id: str,
+) -> str:
+    """Only a fresh one-time claim bound to the original evaluation can release the tool."""
+    if not approval_id or not trace_id or not agent_id:
+        return "invalid"
+    path = "/api/v1/approvals/" + quote(approval_id, safe="")
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
         try:
-            data = _request(f"/api/v1/approvals/{approval_id}/status", "GET")
+            data = _request(f"{path}/status", "GET")
+            status = data.get("status")
+            if status == "ready_to_claim":
+                if data.get("id") != approval_id or data.get("trace_id") != trace_id:
+                    return "invalid"
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return "timeout"
+                result = _request(
+                    f"{path}/claim", "POST", {"agent_id": agent_id, "trace_id": trace_id},
+                    timeout=min(_timeout(), remaining), claim=True,
+                )
+                if time.monotonic() >= deadline:
+                    return "timeout"
+                if (result.get("claimed") is True and result.get("status") == "approved"
+                        and result.get("id") == approval_id and result.get("trace_id") == trace_id):
+                    return "approved"
+                return "invalid"
+            if status in ("denied", "expired", "cancelled", "superseded"):
+                return status
+            if status != "pending":
+                return "invalid"
         except SidClawError:
-            data = {}
-        status = data.get("status")
-        if status in ("approved", "denied", "expired", "cancelled"):
-            return status
-        time.sleep(poll_interval)
+            return "unavailable"
+        time.sleep(min(poll_interval, max(0.0, deadline - time.monotonic())))
     return "timeout"
