@@ -65,7 +65,7 @@ agent = Agent(
 ## Requirements
 
 - Python 3.9+
-- `sidclaw` >= 0.1.2 ([PyPI](https://pypi.org/project/sidclaw/))
+- `sidclaw` >= 0.3.0 ([PyPI](https://pypi.org/project/sidclaw/))
 - `google-adk` ([PyPI](https://pypi.org/project/google-adk/))
 
 ## How to Submit (for maintainers)
@@ -79,7 +79,7 @@ tests/unittests/governance/__init__.py
 tests/unittests/governance/test_sidclaw_governance.py
 ```
 
-Add `"sidclaw>=0.1.2"` to the `dependencies` list in `pyproject.toml`.
+Add `"sidclaw>=0.3.0"` to the `dependencies` list in `pyproject.toml`.
 
 Reference: Google maintainer @rohityan invited this submission in [PR #5081](https://github.com/google/adk-python/pull/5081).
 

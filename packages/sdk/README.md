@@ -48,6 +48,15 @@ await sendEmail('customer@example.com', 'Follow-up', '...');
 // If policy says "allow", this executes immediately
 ```
 
+## Upgrading to 0.2
+
+Use a SidClaw API that supports independent approval and single-use execution
+claims. A signed-in independent reviewer decides the request in the dashboard.
+The original client must wait for a successful claim before executing a reviewed
+action. `waitForApproval` performs this step. If the response to a claim is lost,
+stop and reconcile the trace with the executor before considering another request.
+Never replay an old approval. Explicit allow and deny decisions remain unchanged.
+
 ## Integrations
 
 ### MCP Governance Server
