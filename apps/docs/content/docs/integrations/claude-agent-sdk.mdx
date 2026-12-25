@@ -26,7 +26,7 @@ pip install sidclaw claude-agent-sdk
 ```typescript
 import { AgentIdentityClient } from '@sidclaw/sdk';
 import { governClaudeAgentTool } from '@sidclaw/sdk/claude-agent-sdk';
-import { tool } from '@anthropic-ai/agent-sdk';
+import { createSdkMcpServer, query, tool } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 
 const sidclaw = new AgentIdentityClient({
@@ -36,13 +36,14 @@ const sidclaw = new AgentIdentityClient({
 });
 
 // Define a Claude Agent SDK tool
-const searchTool = tool('search', {
-  description: 'Search the knowledge base',
-  parameters: z.object({ query: z.string() }),
-  execute: async ({ query }) => {
-    return await searchKnowledgeBase(query);
-  },
-});
+const searchTool = tool(
+  'search',
+  'Search the knowledge base',
+  { query: z.string() },
+  async ({ query }) => ({
+    content: [{ type: 'text', text: await searchKnowledgeBase(query) }],
+  }),
+);
 
 // Wrap it with SidClaw governance
 const governedSearch = governClaudeAgentTool(sidclaw, searchTool, {
@@ -50,7 +51,14 @@ const governedSearch = governClaudeAgentTool(sidclaw, searchTool, {
 });
 
 // Every call now goes through SidClaw policy evaluation first
-const result = await governedSearch.execute({ query: 'revenue Q4' });
+const server = createSdkMcpServer({ name: 'docs', tools: [governedSearch] });
+
+for await (const message of query({
+  prompt: 'What was revenue in Q4?',
+  options: { mcpServers: { docs: server }, allowedTools: ['mcp__docs__search'] },
+})) {
+  if (message.type === 'result') console.log(message);
+}
 ```
 
 ### Python
@@ -113,7 +121,7 @@ const governedTool = governClaudeAgentTool(sidclaw, myTool, {
   resourceScope: 'production',
 });
 
-const result = await governedTool.execute({ input: 'data' });
+const result = await governedTool.handler({ input: 'data' }, {});
 ```
 
 ```python tab="Python"
@@ -161,7 +169,7 @@ const governedTool = governClaudeAgentTool(sidclaw, deployTool, {
 
 try {
   // If approval_required, this will wait until a human approves/denies
-  const result = await governedTool.execute({ environment: 'production' });
+  const result = await governedTool.handler({ environment: 'production' }, {});
 } catch (error) {
   if (error instanceof ActionDeniedError) {
     console.log('Action was denied:', error.reason);
@@ -245,7 +253,7 @@ Wraps a single Claude Agent SDK tool with SidClaw governance.
 | Parameter | Type | Description |
 |---|---|---|
 | `client` | `AgentIdentityClient` | Configured SidClaw client. |
-| `tool` | `ClaudeAgentToolLike` | Claude Agent SDK tool (duck-typed: must have `name` and `execute`). |
+| `tool` | `ClaudeAgentToolLike` | Claude Agent SDK tool (duck-typed: must have `name` and `handler` or `execute`). |
 | `config` | `ClaudeAgentGovernanceConfig` | Optional governance configuration. |
 
 **Returns:** A governed tool with the same shape as the input (name, description, parameters preserved).
@@ -298,7 +306,7 @@ Wraps all tools in a sequence with SidClaw governance (async).
 import { ActionDeniedError, ApprovalTimeoutError } from '@sidclaw/sdk';
 
 try {
-  const result = await governedTool.execute({ query: 'sensitive data' });
+  const result = await governedTool.handler({ query: 'sensitive data' }, {});
 } catch (error) {
   if (error instanceof ActionDeniedError) {
     console.log('Policy denied:', error.reason);

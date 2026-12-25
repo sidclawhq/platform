@@ -26,6 +26,8 @@ pip install sidclaw google-adk
 ```typescript
 import { AgentIdentityClient } from '@sidclaw/sdk';
 import { governGoogleADKTool } from '@sidclaw/sdk/google-adk';
+import { FunctionTool, LlmAgent } from '@google/adk';
+import { z } from 'zod';
 
 const sidclaw = new AgentIdentityClient({
   apiKey: process.env.SIDCLAW_API_KEY!,
@@ -34,12 +36,11 @@ const sidclaw = new AgentIdentityClient({
 });
 
 // Your Google ADK tool
-const searchDocs = new Tool({
+const searchDocs = new FunctionTool({
   name: 'search_docs',
   description: 'Search documentation',
-  execute: async (params: { query: string }) => {
-    return doSearch(params.query);
-  },
+  parameters: z.object({ query: z.string() }),
+  execute: async ({ query }) => doSearch(query),
 });
 
 // Wrap with governance
@@ -48,7 +49,11 @@ const governedSearch = governGoogleADKTool(sidclaw, searchDocs, {
 });
 
 // Now goes through SidClaw policy evaluation before executing
-const result = await governedSearch.execute({ query: 'deployment guide' });
+const agent = new LlmAgent({
+  name: 'docs_agent',
+  model: 'gemini-2.5-flash',
+  tools: [governedSearch],
+});
 ```
 
 ### Python
@@ -111,7 +116,7 @@ const governed = governGoogleADKTool(sidclaw, searchDocs, {
   dataClassification: { search_docs: 'internal' },
 });
 
-const result = await governed.execute({ query: 'hello' });
+// Give `governed` to your agent. The ADK runtime calls it through runAsync().
 ```
 
 ```python tab="Python"
@@ -157,9 +162,9 @@ const governed = governGoogleADKTool(sidclaw, sendEmail, {
 
 try {
   // If approval_required, this will wait until a human approves/denies
-  const result = await governed.execute({
-    to: 'ceo@company.com',
-    subject: 'Quarterly Report',
+  const result = await governed.runAsync({
+    args: { to: 'ceo@company.com', subject: 'Quarterly Report' },
+    toolContext,
   });
 } catch (error) {
   if (error instanceof ActionDeniedError) {
@@ -255,7 +260,7 @@ Wraps a single Google ADK tool with SidClaw governance.
 | Parameter | Type | Description |
 |---|---|---|
 | `client` | `AgentIdentityClient` | Configured SidClaw client. |
-| `tool` | `{ name: string; execute: Function }` | Google ADK tool instance. |
+| `tool` | An ADK tool, or an object with `name` and `execute` | Google ADK tool instance. |
 | `config` | `GoogleADKGovernanceConfig` | Optional governance configuration. |
 
 **Returns:** A governed tool with the same interface plus `__sidclaw_governed: true`.
@@ -298,7 +303,7 @@ Wraps multiple Google ADK tools with async SidClaw governance.
 import { ActionDeniedError, ApprovalTimeoutError } from '@sidclaw/sdk';
 
 try {
-  const result = await governed.execute({ query: 'sensitive data' });
+  const result = await governed.runAsync({ args: { query: 'sensitive data' }, toolContext });
 } catch (error) {
   if (error instanceof ActionDeniedError) {
     console.log('Policy denied:', error.reason);

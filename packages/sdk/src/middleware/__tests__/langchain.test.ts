@@ -78,7 +78,7 @@ describe('governTool', () => {
       data_classification: 'internal',
       context: { input: 'test query', tool_description: 'Search the web' },
     });
-    expect(tool.invoke).toHaveBeenCalledWith('test query', undefined);
+    expect(tool.invoke).toHaveBeenCalledWith('test query');
   });
 
   it('preserves tool name and description', () => {

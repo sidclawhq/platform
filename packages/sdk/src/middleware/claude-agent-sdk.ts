@@ -40,15 +40,20 @@ export interface GovernedClaudeAgentResult<T = unknown> {
 
 /**
  * Duck-typed Claude Agent SDK tool definition.
- * Avoids a hard dependency on `@anthropic-ai/agent-sdk`.
+ * Avoids a hard dependency on `@anthropic-ai/claude-agent-sdk`, whose `tool()`
+ * returns the function as `handler`. Objects with `execute` work too.
  */
 interface ClaudeAgentToolLike {
   /** Tool name used for policy matching. */
   name: string;
   /** Tool description. */
   description?: string;
-  /** Execute function invoked by the Claude Agent SDK runtime. */
-  execute: (args: unknown) => Promise<unknown>;
+  /** Function invoked by the Claude Agent SDK runtime. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  handler?: (args: any, extra: unknown) => Promise<any>;
+  /** Alternative to `handler` for custom tool objects. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  execute?: (args: any) => Promise<any>;
   /** Optional Zod-like schema for parameters. */
   parameters?: unknown;
 }
@@ -147,8 +152,8 @@ async function evaluateClaudeAgentGovernance(
  * Wraps a Claude Agent SDK tool with SidClaw governance.
  *
  * Returns a new tool object with the same name, description, and parameters,
- * but with an `execute` function that evaluates governance before running the
- * original tool. On allow, executes and records success. On deny, throws
+ * but with a `handler` (or `execute`) that evaluates governance before running
+ * the original tool. On allow, executes and records success. On deny, throws
  * `ActionDeniedError`. On `approval_required`, waits for approval (configurable).
  *
  * @example
@@ -158,13 +163,14 @@ async function evaluateClaudeAgentGovernance(
  *
  * const sidclaw = new AgentIdentityClient({ ... });
  *
- * const searchTool = tool('search', {
- *   description: 'Search the knowledge base',
- *   parameters: z.object({ query: z.string() }),
- *   execute: async ({ query }) => {
- *     return await searchKnowledgeBase(query);
- *   },
- * });
+ * const searchTool = tool(
+ *   'search',
+ *   'Search the knowledge base',
+ *   { query: z.string() },
+ *   async ({ query }) => ({
+ *     content: [{ type: 'text', text: await searchKnowledgeBase(query) }],
+ *   }),
+ * );
  *
  * const governedSearch = governClaudeAgentTool(sidclaw, searchTool, {
  *   dataClassification: 'internal',
@@ -176,32 +182,31 @@ export function governClaudeAgentTool<T extends ClaudeAgentToolLike>(
   tool: T,
   config?: ClaudeAgentGovernanceConfig,
 ): T {
-  const originalExecute = tool.execute.bind(tool);
-
   const wrappedTool = Object.create(Object.getPrototypeOf(tool));
   Object.assign(wrappedTool, tool);
 
-  wrappedTool.execute = async (args: unknown): Promise<unknown> => {
-    // 1. Evaluate governance
-    const decision = await evaluateClaudeAgentGovernance(
-      client,
-      tool.name,
-      args,
-      config,
-    );
+  const methods = (['handler', 'execute'] as const).filter(method => typeof tool[method] === 'function');
+  if (methods.length === 0) {
+    throw new TypeError(`Cannot govern tool "${tool.name}": it has no handler or execute function`);
+  }
 
-    // 2. Execute the tool
-    try {
-      const result = await originalExecute(args);
-      // 3. Record success
+  for (const method of methods) {
+    const original = tool[method] as (...args: unknown[]) => Promise<unknown>;
+
+    wrappedTool[method] = async (args: unknown, ...rest: unknown[]): Promise<unknown> => {
+      const decision = await evaluateClaudeAgentGovernance(client, tool.name, args, config);
+
+      let result: unknown;
+      try {
+        result = await original.call(tool, args, ...rest);
+      } catch (error) {
+        await recordOutcome(client, decision.trace_id, error);
+        throw error;
+      }
       await recordOutcome(client, decision.trace_id);
       return result;
-    } catch (error) {
-      // 3. Record error
-      await recordOutcome(client, decision.trace_id, error);
-      throw error;
-    }
-  };
+    };
+  }
 
   return wrappedTool as T;
 }

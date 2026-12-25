@@ -104,28 +104,35 @@ export function governTool<T extends LangChainToolLike>(
   tool: T,
   config: GovernedToolConfig
 ): T {
-  const originalInvoke = tool.invoke.bind(tool);
-
   const wrappedTool = Object.create(Object.getPrototypeOf(tool));
   Object.assign(wrappedTool, tool);
 
-  wrappedTool.invoke = async (input: unknown, runConfig?: unknown): Promise<unknown> => {
-    const decision = await evaluateGovernance(
-      config.client,
-      tool.name,
-      { ...config, target_integration: config.target_integration ?? tool.name },
-      { input, tool_description: tool.description }
-    );
+  // invoke() is not the only way into a LangChain tool: call(), _call() and func
+  // reach the same body. Each governed entry point runs the matching method of
+  // the original tool, so a call is evaluated exactly once whichever is used.
+  for (const method of ['invoke', 'call', '_call', 'func']) {
+    const original = (tool as unknown as Record<string, unknown>)[method];
+    if (typeof original !== 'function') continue;
 
-    try {
-      const result = await originalInvoke(input, runConfig);
+    wrappedTool[method] = async (input: unknown, ...rest: unknown[]): Promise<unknown> => {
+      const decision = await evaluateGovernance(
+        config.client,
+        tool.name,
+        { ...config, target_integration: config.target_integration ?? tool.name },
+        { input, tool_description: tool.description }
+      );
+
+      let result: unknown;
+      try {
+        result = await original.call(tool, input, ...rest);
+      } catch (error) {
+        await recordOutcome(config.client, decision.trace_id, error);
+        throw error;
+      }
       await recordOutcome(config.client, decision.trace_id);
       return result;
-    } catch (error) {
-      await recordOutcome(config.client, decision.trace_id, error);
-      throw error;
-    }
-  };
+    };
+  }
 
   return wrappedTool as T;
 }

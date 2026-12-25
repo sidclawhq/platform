@@ -41,11 +41,13 @@ export interface GovernedGoogleADKResult {
 /**
  * Duck-typed interface for a Google ADK tool (TypeScript).
  * We do NOT import from @google/adk — this uses structural typing only.
+ * The tool must also have `runAsync` (every ADK tool) or `execute` (plain
+ * objects). They are checked at runtime, because ADK's `FunctionTool` declares
+ * `execute` private.
  */
 interface GoogleADKToolLike {
   name: string;
   description?: string;
-  execute: (params: unknown) => Promise<unknown>;
 }
 
 // ---------------------------------------------------------------------------
@@ -152,7 +154,7 @@ async function evaluateGoogleADKGovernance(
 /**
  * Wraps a Google ADK tool with SidClaw governance.
  *
- * The tool's `execute` function is intercepted: before execution,
+ * `runAsync` (used by the ADK runtime) and `execute` are intercepted: before execution,
  * SidClaw evaluates the policy. On allow, executes. On deny, throws
  * ActionDeniedError. On approval_required, waits (configurable).
  *
@@ -163,7 +165,7 @@ async function evaluateGoogleADKGovernance(
  *
  * const sidclaw = new AgentIdentityClient({ ... });
  *
- * const searchDocs = new Tool({
+ * const searchDocs = new FunctionTool({
  *   name: 'search_docs',
  *   description: 'Search documentation',
  *   execute: async (params) => doSearch(params.query),
@@ -173,36 +175,43 @@ async function evaluateGoogleADKGovernance(
  *   dataClassification: { search_docs: 'internal' },
  * });
  *
- * // governed.execute() now goes through SidClaw policy evaluation first
+ * // The agent's calls now go through SidClaw policy evaluation first
  * ```
  */
-export function governGoogleADKTool(
+export function governGoogleADKTool<T extends GoogleADKToolLike>(
   client: AgentIdentityClient,
-  tool: GoogleADKToolLike,
+  tool: T,
   config?: GoogleADKGovernanceConfig,
-): GoogleADKToolLike & { __sidclaw_governed: true } {
-  const originalExecute = tool.execute.bind(tool);
+): T & { __sidclaw_governed: true } {
+  // Keep the prototype: the ADK runtime calls runAsync() and other class methods.
+  const governedTool = Object.create(Object.getPrototypeOf(tool));
+  Object.assign(governedTool, tool, { __sidclaw_governed: true });
 
-  const governedTool: GoogleADKToolLike & { __sidclaw_governed: true } = {
-    ...tool,
-    __sidclaw_governed: true,
-    execute: async (params: unknown): Promise<unknown> => {
-      // 1. Evaluate governance
+  const source = tool as unknown as Record<string, unknown>;
+  const methods = ['runAsync', 'execute'].filter(method => typeof source[method] === 'function');
+  if (methods.length === 0) {
+    throw new TypeError(`Cannot govern tool "${tool.name}": it has no runAsync or execute function`);
+  }
+
+  for (const method of methods) {
+    const original = source[method] as (...args: unknown[]) => Promise<unknown>;
+
+    // Runs the original tool's method, so runAsync() -> execute() is evaluated once.
+    governedTool[method] = async (input: unknown, ...rest: unknown[]): Promise<unknown> => {
+      const params = method === 'runAsync' ? (input as { args?: unknown } | undefined)?.args : input;
       const decision = await evaluateGoogleADKGovernance(client, tool.name, params, config);
 
-      // 2. Execute the original tool
+      let result: unknown;
       try {
-        const result = await originalExecute(params);
-        // 3. Record success
-        await recordOutcome(client, decision.trace_id);
-        return result;
+        result = await original.call(tool, input, ...rest);
       } catch (error) {
-        // 3. Record error
         await recordOutcome(client, decision.trace_id, error);
         throw error;
       }
-    },
-  };
+      await recordOutcome(client, decision.trace_id);
+      return result;
+    };
+  }
 
   return governedTool;
 }
@@ -226,10 +235,10 @@ export function governGoogleADKTool(
  * const agent = new Agent({ tools: governedTools });
  * ```
  */
-export function governGoogleADKTools(
+export function governGoogleADKTools<T extends GoogleADKToolLike>(
   client: AgentIdentityClient,
-  tools: GoogleADKToolLike[],
+  tools: T[],
   config?: GoogleADKGovernanceConfig,
-): (GoogleADKToolLike & { __sidclaw_governed: true })[] {
+): (T & { __sidclaw_governed: true })[] {
   return tools.map(tool => governGoogleADKTool(client, tool, config));
 }
