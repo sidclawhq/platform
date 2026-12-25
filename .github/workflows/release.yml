@@ -9,6 +9,7 @@ on:
       - 'demo-v*.*.*'            # sidclaw-demo only
       - 'cli-v*.*.*'             # @sidclaw/cli only
       - 'openclaw-plugin-v*.*.*' # @sidclaw/openclaw-plugin only
+      - 'create-app-v*.*.*'      # create-sidclaw-app only
       - 'python-v*.*.*'          # sidclaw (PyPI) only
 
 jobs:
@@ -36,6 +37,9 @@ jobs:
           - name: '@sidclaw/openclaw-plugin'
             dir: 'packages/openclaw-plugin'
             tag_prefix: 'openclaw-plugin-v'
+          - name: 'create-sidclaw-app'
+            dir: 'packages/create-sidclaw-app'
+            tag_prefix: 'create-app-v'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

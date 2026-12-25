@@ -1,6 +1,6 @@
 {
   "name": "create-sidclaw-app",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Create a governed AI agent with SidClaw in 60 seconds",
   "license": "Apache-2.0",
   "type": "module",
@@ -38,7 +38,8 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/sidclawhq/platform"
+    "url": "https://github.com/sidclawhq/platform",
+    "directory": "packages/create-sidclaw-app"
   },
   "homepage": "https://sidclaw.com",
   "engines": {
