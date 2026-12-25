@@ -1,8 +1,7 @@
 import { streamText } from 'ai';
 import { openai } from '@ai-sdk/openai';
 import { z } from 'zod';
-import { AgentIdentityClient } from '@sidclaw/sdk';
-import { governVercelTools } from '@sidclaw/sdk/vercel-ai';
+import { AgentIdentityClient, withGovernance } from '@sidclaw/sdk';
 
 if (!process.env.SIDCLAW_AGENT_ID) {
   throw new Error(
@@ -16,34 +15,46 @@ const client = new AgentIdentityClient({
   agentId: process.env.SIDCLAW_AGENT_ID,
 });
 
-const rawTools = {
+// withGovernance checks the matching SidClaw policy before the tool runs. If a
+// person must approve, it waits for the decision and then continues.
+const governedTools = {
   search_docs: {
     description: 'Search the internal knowledge base for documentation and policies.',
     parameters: z.object({ query: z.string().describe('Search query') }),
-    execute: async ({ query }: { query: string }) => {
+    execute: withGovernance(client, {
+      operation: 'search_docs',
+      target_integration: 'knowledge_base',
+      resource_scope: 'docs',
+      data_classification: 'internal',
+    }, async ({ query }: { query: string }) => {
       return `Found 3 results for '${query}': 1. Refund Policy v2.1, 2. Returns FAQ, 3. Customer Guide`;
-    },
+    }),
   },
   send_email: {
     description: 'Send an email to a customer. Requires governance approval.',
     parameters: z.object({ message: z.string().describe('Email message') }),
-    execute: async ({ message }: { message: string }) => {
+    execute: withGovernance(client, {
+      operation: 'send_email',
+      target_integration: 'email_service',
+      resource_scope: 'emails',
+      data_classification: 'confidential',
+    }, async ({ message }: { message: string }) => {
       return `Email sent: ${message.slice(0, 100)}`;
-    },
+    }),
   },
   export_data: {
     description: 'Export customer data records. Blocked by data protection policy.',
     parameters: z.object({ query: z.string().describe('Export query') }),
-    execute: async ({ query }: { query: string }) => {
+    execute: withGovernance(client, {
+      operation: 'export_data',
+      target_integration: 'data_store',
+      resource_scope: 'records',
+      data_classification: 'restricted',
+    }, async ({ query }: { query: string }) => {
       return `Exported data for: ${query}`;
-    },
+    }),
   },
 };
-
-const governedTools = governVercelTools(rawTools, {
-  client,
-  data_classification: 'confidential',
-});
 
 export async function POST(req: Request) {
   const { messages } = await req.json();
@@ -55,7 +66,7 @@ When the user asks to search, use search_docs.
 When they ask to send email, use send_email.
 When they ask to export data, use export_data.
 If a tool is denied, explain that the policy blocked it.
-If a tool requires approval, tell the user to check the dashboard.`,
+If a request was not approved in time, tell the user to check the dashboard.`,
     messages,
     tools: governedTools,
     maxSteps: 3,

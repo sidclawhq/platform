@@ -1,5 +1,7 @@
 """Demo tools for the governed agent (OpenAI Agents format)."""
 
+from sidclaw.middleware import GovernanceConfig
+
 
 async def search_docs_handler(args: dict) -> str:
     """Search the internal knowledge base for documentation and policies."""
@@ -59,3 +61,11 @@ TOOLS = [
 ]
 
 HANDLERS = [search_docs_handler, send_email_handler, export_data_handler]
+
+# The four fields must match a policy in your dashboard; without a match the
+# call is denied. Same order as TOOLS and HANDLERS.
+GOVERNANCE = [
+    GovernanceConfig("search_docs", "knowledge_base", "docs", "internal"),
+    GovernanceConfig("send_email", "email_service", "emails", "confidential"),
+    GovernanceConfig("export_data", "data_store", "records", "restricted"),
+]

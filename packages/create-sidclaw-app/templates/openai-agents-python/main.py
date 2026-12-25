@@ -15,8 +15,8 @@ import asyncio
 import os
 from dotenv import load_dotenv
 from sidclaw import AsyncSidClaw
-from sidclaw.middleware.openai_agents import govern_function_tool
-from tools import TOOLS, HANDLERS
+from sidclaw.middleware import async_with_governance
+from tools import TOOLS, HANDLERS, GOVERNANCE
 
 load_dotenv()
 
@@ -34,16 +34,12 @@ client = AsyncSidClaw(
     agent_id=agent_id,
 )
 
-# Wrap each tool with governance
-governed = []
-for tool_def, handler in zip(TOOLS, HANDLERS):
-    gov_tool, gov_handler = govern_function_tool(
-        tool_def,
-        handler,
-        client=client,
-        data_classification="confidential",
-    )
-    governed.append((gov_tool, gov_handler))
+# Wrap each handler with governance: it checks the matching SidClaw policy first
+# and, if a person must approve, waits for the decision before it runs.
+governed = [
+    (tool_def, async_with_governance(client, config)(handler))
+    for tool_def, handler, config in zip(TOOLS, HANDLERS, GOVERNANCE)
+]
 
 
 async def main():

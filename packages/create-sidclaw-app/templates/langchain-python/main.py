@@ -14,8 +14,7 @@ Dashboard: https://app.sidclaw.com/dashboard/approvals
 import os
 from dotenv import load_dotenv
 from sidclaw import SidClaw
-from sidclaw.middleware.langchain import govern_tools
-from tools import search_docs, send_email, export_data
+from tools import create_governed_tools
 
 load_dotenv()
 
@@ -33,9 +32,8 @@ client = SidClaw(
     agent_id=agent_id,
 )
 
-# Wrap tools with governance — no changes to tool code
-raw_tools = [search_docs, send_email, export_data]
-governed_tools = govern_tools(raw_tools, client=client, data_classification="confidential")
+# Each tool checks its SidClaw policy before it runs (see tools.py)
+governed_tools = create_governed_tools(client)
 
 def main():
     print("{{projectName}} — Governed AI Agent")

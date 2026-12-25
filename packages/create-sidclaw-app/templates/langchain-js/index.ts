@@ -12,8 +12,7 @@
 
 import 'dotenv/config';
 import { AgentIdentityClient } from '@sidclaw/sdk';
-import { governTools } from '@sidclaw/sdk/langchain';
-import { searchDocs, sendEmail, exportData } from './tools.js';
+import { createGovernedTools } from './tools.js';
 
 if (!process.env.SIDCLAW_AGENT_ID) {
   console.error('Error: SIDCLAW_AGENT_ID is not set in .env');
@@ -29,9 +28,8 @@ const client = new AgentIdentityClient({
   agentId: process.env.SIDCLAW_AGENT_ID,
 });
 
-// Wrap tools with governance — no changes to tool code
-const rawTools = [searchDocs, sendEmail, exportData];
-const governedTools = governTools(rawTools, { client, data_classification: 'confidential' });
+// Each tool checks its SidClaw policy before it runs (see tools.ts)
+const [searchDocs, sendEmail, exportData] = createGovernedTools(client);
 
 async function main() {
   console.log('{{projectName}} — Governed AI Agent');
@@ -41,7 +39,7 @@ async function main() {
   // Tool 1: Allowed
   console.log('1. Searching knowledge base (should be ALLOWED)...');
   try {
-    const result = await governedTools[0].invoke('refund policy');
+    const result = await searchDocs.invoke('refund policy');
     console.log(`   Result: ${result}`);
   } catch (e) {
     console.log(`   Error: ${e instanceof Error ? e.message : e}`);
@@ -54,7 +52,7 @@ async function main() {
   console.log('   Check your dashboard: https://app.sidclaw.com/dashboard/approvals');
   console.log('   Approve the request, then the tool will execute.');
   try {
-    const result = await governedTools[1].invoke('Send follow-up to customer about their refund request');
+    const result = await sendEmail.invoke('Send follow-up to customer about their refund request');
     console.log(`   Result: ${result}`);
   } catch (e) {
     console.log(`   Pending: ${e instanceof Error ? e.message : e}`);
@@ -66,7 +64,7 @@ async function main() {
   // Tool 3: Denied
   console.log('3. Exporting customer data (should be DENIED)...');
   try {
-    const result = await governedTools[2].invoke('Export all customer records to CSV');
+    const result = await exportData.invoke('Export all customer records to CSV');
     console.log(`   Result: ${result}`);
   } catch (e) {
     console.log(`   Blocked: ${e instanceof Error ? e.message : e}`);
