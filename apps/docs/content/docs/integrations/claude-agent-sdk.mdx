@@ -64,23 +64,27 @@ for await (const message of query({
 ### Python
 
 ```python
-from sidclaw import SidClaw
-from sidclaw.middleware.claude_agent_sdk import govern_claude_agent_tool, ClaudeAgentGovernanceConfig
-from claude_agent_sdk import tool
+from claude_agent_sdk import ClaudeAgentOptions, create_sdk_mcp_server, query, tool
+from sidclaw import AsyncSidClaw
+from sidclaw.middleware.claude_agent_sdk import ClaudeAgentGovernanceConfig, govern_claude_agent_tool_async
 
-sidclaw = SidClaw(api_key="ai_...", agent_id="my-agent")
+sidclaw = AsyncSidClaw(api_key="ai_...", agent_id="my-agent")
 
-@tool
-def search(query: str) -> str:
-    """Search the knowledge base"""
-    return search_knowledge_base(query)
+@tool("search", "Search the knowledge base", {"query": str})
+async def search(args):
+    return {"content": [{"type": "text", "text": search_knowledge_base(args["query"])}]}
 
 # Wrap with governance
 config = ClaudeAgentGovernanceConfig(data_classification="internal")
-governed_search = govern_claude_agent_tool(sidclaw, search, config)
+governed_search = govern_claude_agent_tool_async(sidclaw, search, config)
 
 # Every call now goes through SidClaw policy evaluation first
-result = governed_search.execute(query="revenue Q4")
+server = create_sdk_mcp_server("docs", tools=[governed_search])
+options = ClaudeAgentOptions(mcp_servers={"docs": server}, allowed_tools=["mcp__docs__search"])
+
+async def main():
+    async for message in query(prompt="What was revenue in Q4?", options=options):
+        print(message)
 ```
 
 ## Configuration
@@ -132,7 +136,7 @@ config = ClaudeAgentGovernanceConfig(
     resource_scope="production",
 )
 governed = govern_claude_agent_tool(client, my_tool, config)
-result = governed.execute(input="data")
+result = await governed.handler({"input": "data"})
 ```
 
 ### Pattern 2: Batch tool governance
@@ -191,7 +195,7 @@ config = ClaudeAgentGovernanceConfig(
 governed = govern_claude_agent_tool(client, deploy_tool, config)
 
 try:
-    result = governed.execute(environment="production")
+    result = await governed.handler({"environment": "production"})
 except ActionDeniedError as e:
     print(f"Action was denied: {e.reason}")
 ```
@@ -283,10 +287,10 @@ Wraps a sync Claude Agent SDK tool with SidClaw governance.
 | Parameter | Type | Description |
 |---|---|---|
 | `client` | `SidClaw` | Sync SidClaw client. |
-| `tool` | `Any` | Claude Agent SDK tool (duck-typed: must have `name` and `execute`). |
+| `tool` | `Any` | A tool made with `claude_agent_sdk.tool`, or an object with `name` and `execute`. |
 | `config` | `ClaudeAgentGovernanceConfig` | Optional governance configuration. |
 
-**Returns:** `GovernedClaudeAgentTool` — a governed wrapper preserving `name`, `description`, `parameters`.
+**Returns:** A governed copy of the tool, for `create_sdk_mcp_server`. For objects with `execute`, a wrapper with a governed `execute`.
 
 #### `govern_claude_agent_tool_async(client, tool, config?)`
 
@@ -321,7 +325,7 @@ try {
 from sidclaw import ActionDeniedError, ApprovalTimeoutError
 
 try:
-    result = governed_tool.execute(query="sensitive data")
+    result = await governed_tool.handler({"query": "sensitive data"})
 except ActionDeniedError as e:
     print(f"Policy denied: {e.reason}, trace: {e.trace_id}")
 except ApprovalTimeoutError as e:

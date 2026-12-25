@@ -59,14 +59,14 @@ const agent = new LlmAgent({
 ### Python
 
 ```python
+from google.adk.agents import Agent
 from sidclaw import SidClaw
-from sidclaw.middleware.google_adk import govern_google_adk_tool, GoogleADKGovernanceConfig
-from google.adk import Tool
+from sidclaw.middleware.google_adk import GoogleADKGovernanceConfig, govern_google_adk_tool
 
 sidclaw = SidClaw(api_key="ai_...", agent_id="my-agent")
 
-@Tool(name="search_docs", description="Search documentation")
 def search_docs(query: str) -> str:
+    """Search documentation."""
     return do_search(query)
 
 config = GoogleADKGovernanceConfig(
@@ -76,7 +76,7 @@ config = GoogleADKGovernanceConfig(
 governed = govern_google_adk_tool(sidclaw, search_docs, config)
 
 # Now goes through SidClaw policy evaluation before executing
-result = governed(query="deployment guide")
+agent = Agent(name="docs_agent", model="gemini-2.5-flash", tools=[governed])
 ```
 
 ## Configuration
